@@ -1834,6 +1834,8 @@ export const cs: Record<string, string> = {
   'An agent proposes a connection: {name}': 'Agent navrhuje připojení: {name}',
   'Review…': 'Zkontrolovat…',
   'Open in editor': 'Otevřít v editoru',
+  'Copy the SELECT for these rows (filter, sort, visible columns)': 'Zkopírovat SELECT pro tyto řádky (filtr, řazení, viditelné sloupce)',
+  'Open the SELECT for these rows in a new query tab': 'Otevřít SELECT pro tyto řádky v nové záložce dotazu',
   'Running…': 'Běží…',
   'Failed': 'Selhalo',
   'first rows only': 'jen první řádky',

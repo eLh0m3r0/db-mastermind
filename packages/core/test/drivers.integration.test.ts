@@ -126,6 +126,39 @@ for (const engine of engines) {
       expect(page.result.rows[0]![nameIdx]).toBe('Čeněk 50%_off')
     })
 
+    it('gives a table tab as a query that returns the same rows', async () => {
+      const filter = {
+        kind: 'group' as const,
+        id: 'g',
+        combinator: 'or' as const,
+        children: [
+          { kind: 'condition' as const, id: 'a', column: 'name', operator: 'contains' as const, value: '50%_' },
+          {
+            kind: 'group' as const,
+            id: 'h',
+            combinator: 'and' as const,
+            children: [
+              { kind: 'condition' as const, id: 'b', column: 'status', operator: 'in' as const, values: ['paid', "it's"] },
+              { kind: 'condition' as const, id: 'c', column: 'total', operator: 'gte' as const, value: '1000' },
+            ],
+          },
+        ],
+      }
+      const ordersFilter = { ...filter, children: [filter.children[1]!] }
+      const sort = [{ column: 'id', direction: 'asc' as const }]
+      for (const [table, f, columns] of [[customers, filter.children[0]!, undefined], [orders, ordersFilter, ['id', 'total']]] as const) {
+        const sql = await svc.tableQuerySql(id, { table, filter: f, sort, columns: columns && [...columns] })
+        expect(sql).not.toMatch(/LIMIT|FETCH NEXT|\$1|\?/)
+        const page = await svc.fetchTable(id, { table, filter: f, sort, limit: 1000 })
+        const [outcome] = await svc.runScript(id, sql)
+        expect(outcome!.error).toBeUndefined()
+        const rows = outcome!.results!.at(-1)!.rows
+        const keep = columns ? columns.map((c) => page.result.fields.findIndex((x) => x.name === c)) : page.result.fields.map((_, i) => i)
+        expect(rows).toEqual(page.result.rows.map((r) => keep.map((i) => r[i])))
+        expect(rows.length).toBeGreaterThan(0)
+      }
+    })
+
     it('applies inserts, updates and deletes atomically', async () => {
       const affected = await svc.applyChanges(id, customers, [
         { type: 'insert', values: { name: 'Dana', email: 'dana@example.com' } },

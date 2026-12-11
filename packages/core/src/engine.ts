@@ -13,6 +13,7 @@ import { OracleDriver } from './drivers/oracle.js'
 import { PostgresDriver } from './drivers/postgres.js'
 import { SqliteDriver } from './drivers/sqlite.js'
 import { buildCount, buildSelect, type BuiltQuery, type FilterNode, type SortSpec } from './filters.js'
+import { inlineValues } from './sql-literal.js'
 import { buildChangeStatements, lockRowsFirst, type RowChange } from './mutations.js'
 import { bindParameters, extractParameters } from './parameters.js'
 import { KnowledgeBase, relationToForeignKey } from './knowledge.js'
@@ -901,6 +902,28 @@ export class DatabaseService {
     )
     const [result] = await this.readIn(id, entry, this.readSession(entry, options.session), built.sql, built.params, options.signal, hasRawFilter(options.filter))
     return Number(result?.rows[0]?.[0] ?? 0)
+  }
+
+  /**
+   * The table tab's rows as a query to read and run yourself: its filter, sort and columns, every page (no LIMIT),
+   * values written in as literals of the connection's dialect (and MySQL's sql_mode). Nothing runs; the query tab
+   * that receives it runs it as the user's own SQL.
+   */
+  async tableQuerySql(id: string, options: Pick<FetchTableOptions, 'table' | 'filter' | 'sort'> & { columns?: string[] }): Promise<string> {
+    const entry = this.get(id)
+    const table = await this.findTable(id, options.table)
+    const built = buildSelect(
+      {
+        table: options.table,
+        columns: options.columns,
+        filter: options.filter,
+        sort: options.sort,
+        knownColumns: table?.columns.map((c) => c.name),
+        columnTypes: table && Object.fromEntries(table.columns.map((c) => [c.name, c.dataType])),
+      },
+      entry.driver.dialect,
+    )
+    return inlineValues(built.sql, built.params, entry.driver.dialect.id, entry.serverInfo?.sqlModes ?? {})
   }
 
   /**

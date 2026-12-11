@@ -843,6 +843,8 @@ export interface MastermindApi {
 
   fetchTable(request: FetchTableRequest): Promise<TablePage>
   countTable(request: Omit<FetchTableRequest, 'limit' | 'offset'>): Promise<number>
+  /** The table tab's filter, sort and columns as a SELECT of every row, values written in; nothing runs. */
+  tableQuerySql(request: Omit<FetchTableRequest, 'limit' | 'offset' | 'runId' | 'session'> & { columns?: string[] }): Promise<string>
   /** Rows, NULLs, distinct values, min / max and the most common values of a column, with the tab's filter. */
   profileColumn(request: Omit<FetchTableRequest, 'limit' | 'offset' | 'sort'> & { column: string }): Promise<ColumnProfile>
   importPreview(path: string, delimiter?: string): Promise<ImportPreview>
@@ -1023,6 +1025,7 @@ export const API_METHODS = [
   'saveDiagramPdf',
   'fetchTable',
   'countTable',
+  'tableQuerySql',
   'importPreview',
   'importFile',
   'previewChanges',

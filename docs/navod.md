@@ -49,6 +49,8 @@ Jazyk přepnete v **Nastavení → Obecné → Jazyk**. Při prvním spuštění
   - skupiny podmínek A/NEBO a přes 25 operátorů (v seznamu, mezi, regex, posledních N dní…)
   - vlastní WHERE
   - filtr popsaný slovy, který sestaví AI
+  - *Kopírovat SQL* a *Otevřít jako dotaz* v liště filtru: SELECT pro to, co tabulka ukazuje (filtr, řazení,
+    viditelné sloupce, všechny řádky), do schránky nebo do nové záložky dotazu
 - **Úpravy:** pište přímo do buněk nebo vložte data z Excelu. Nic se neuloží, dokud změny nepotvrdíte tlačítkem *Použít*
   v liště (náhled SQL je k dispozici).
 - **Velké hodnoty:** Shift+Enter otevře editor buňky, kde lze JSON formátovat a kontrolovat.

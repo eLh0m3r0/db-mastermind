@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { Braces, FolderPlus, Plus, Trash2, X } from 'lucide-react'
+import { Braces, Copy, FolderPlus, Plus, SquareArrowOutUpRight, Trash2, X } from 'lucide-react'
 import {
   columnFamily,
   newFilterId,
@@ -35,9 +35,11 @@ interface Props {
   onChange: (value: FilterGroup) => void
   onApply: () => void
   onClear: () => void
+  /** The rows the filter describes as SQL: copied, or opened in a new query tab. */
+  onSql?: (action: 'copy' | 'open') => void
 }
 
-export function FilterBuilder({ value, columns, supportsRegex, onChange, onApply, onClear }: Props) {
+export function FilterBuilder({ value, columns, supportsRegex, onChange, onApply, onClear, onSql }: Props) {
   const ctx = { columns, supportsRegex, onApply, root: value, onChange }
   const t = useT()
   return (
@@ -50,6 +52,17 @@ export function FilterBuilder({ value, columns, supportsRegex, onChange, onApply
         <Button size="xs" variant="ghost" onClick={onClear}>
           {t('Clear all')}
         </Button>
+        {onSql && (
+          <>
+            <span className="h-4 w-px bg-line" />
+            <Button size="xs" variant="ghost" icon={<Copy size={12} />} title={t('Copy the SELECT for these rows (filter, sort, visible columns)')} onClick={() => onSql('copy')}>
+              {t('Copy SQL')}
+            </Button>
+            <Button size="xs" variant="ghost" icon={<SquareArrowOutUpRight size={12} />} title={t('Open the SELECT for these rows in a new query tab')} onClick={() => onSql('open')}>
+              {t('Open as query')}
+            </Button>
+          </>
+        )}
         <span className="ml-auto text-[11px] text-fg-faint">{t('Enter applies · shift-click a column header to sort by several columns')}</span>
       </div>
     </div>

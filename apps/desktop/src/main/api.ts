@@ -868,6 +868,10 @@ export const api: MastermindApi = {
       db.countTable(request.connectionId, { table: request.table, filter: request.filter, signal, session: request.session }),
     )
   },
+  async tableQuerySql(request) {
+    await ensureConnected(request.connectionId)
+    return db.tableQuerySql(request.connectionId, { table: request.table, filter: request.filter, sort: request.sort, columns: request.columns })
+  },
   async importPreview(path, delimiter) {
     const data = await readImportFile(path, delimiter, 50)
     return { format: data.format, delimiter: data.delimiter, encoding: data.encoding, rows: data.rows.slice(0, 51), totalRows: ('totalRows' in data ? data.totalRows : undefined) ?? data.rows.length }

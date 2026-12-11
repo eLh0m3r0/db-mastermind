@@ -298,7 +298,8 @@ export interface SelectSpec {
   columns?: string[]
   filter?: FilterNode
   sort?: SortSpec[]
-  limit: number
+  /** Rows per page; without it the query has no LIMIT (the SQL a table's filter opens as a query). */
+  limit?: number
   offset?: number
   /** Known column names, used to validate filters and sorts. */
   knownColumns?: string[]
@@ -331,7 +332,7 @@ export function buildSelect(spec: SelectSpec, dialect: Dialect): BuiltQuery {
   if (sort.length) {
     sql += ` ORDER BY ${sort.map((s) => `${dialect.quoteIdent(s.column)} ${s.direction === 'desc' ? 'DESC' : 'ASC'}`).join(', ')}`
   }
-  sql = dialect.paginate(sql, spec.limit, spec.offset ?? 0, sort.length > 0)
+  if (spec.limit !== undefined) sql = dialect.paginate(sql, spec.limit, spec.offset ?? 0, sort.length > 0)
   return { sql, params: params.values }
 }
 

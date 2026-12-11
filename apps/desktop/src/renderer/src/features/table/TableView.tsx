@@ -779,6 +779,29 @@ export function TableView({ tab, active, focused = active }: { tab: TableTab; ac
     ])
   }
 
+  /**
+   * The rows the filter bar describes as a SELECT: the filter as typed (applied or not), the sort, and the visible
+   * columns in their order once the user has hidden or moved some; every row (no LIMIT), values written in.
+   */
+  const filterSql = async (action: 'copy' | 'open') => {
+    const custom = !!columnPrefs.hidden?.length || !!columnPrefs.order?.length
+    try {
+      const sql = await api.tableQuerySql({
+        connectionId: tab.connectionId,
+        table: tab.table,
+        filter: countActiveConditions(draft) > 0 ? draft : undefined,
+        sort,
+        columns: custom && viewFields.length ? viewFields.map((f) => f.name) : undefined,
+      })
+      if (action === 'copy') {
+        await copyText(sql)
+        toast({ kind: 'success', message: t('Copied') })
+      } else useWorkspace.getState().newQuery(tab.connectionId, sql)
+    } catch (err) {
+      toast({ kind: 'error', message: t('Could not build SQL'), detail: errorMessage(err) })
+    }
+  }
+
   /** The filter bar with a condition ready to fill in (⌘F and the Filter button behave the same). */
   const openFilters = () => {
     if (draft.children.length === 0 && table?.columns[0]) setDraft((d) => ({ ...d, children: [newCondition(table.columns[0]!.name)] }))
@@ -976,6 +999,7 @@ export function TableView({ tab, active, focused = active }: { tab: TableTab; ac
           supportsRegex={connection?.driver === 'postgres' || connection?.driver === 'mysql' || connection?.driver === 'mariadb'}
           onChange={setDraft}
           onApply={() => applyFilter()}
+          onSql={(action) => void filterSql(action)}
           onClear={() => {
             const empty: FilterGroup = { ...draft, children: [] }
             setDraft(empty)

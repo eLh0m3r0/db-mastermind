@@ -971,6 +971,11 @@ the folder; every tile runs behind the read-only guard; the assistant knows the 
 Knowledge tab its sections; charts follow the accent or look (a palette derived per appearance, measured in
 chart-palette.test.ts).
 
+Next (1.5.5), asked for by the owner: a table tab's filter as SQL. *Copy SQL* and *Open as query* in the filter
+bar give the SELECT for what the tab shows (the filter as typed, the sort, the visible columns once some are hidden or
+moved; every row, values written in for the connection's dialect and MySQL's sql_mode); nothing runs until the query
+tab runs it (`DatabaseService.tableQuerySql`; drivers.integration "same rows" on six engines, e2e/flow120).
+
 Not done, known: a terminal start of the `.deb` on a system without user namespaces still stops with Chromium's
 error (only the menu entry falls back); a real drag of a folder from Finder was never automated (the import
 behind it is tested); BigQuery and Trino guards are not tested against the services.

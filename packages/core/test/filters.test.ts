@@ -4,6 +4,7 @@ import {
   buildSelect,
   countActiveConditions,
   FilterError,
+  inlineValues,
   mssqlDialect,
   mysqlDialect,
   postgresDialect,
@@ -151,6 +152,25 @@ describe('buildSelect', () => {
       postgresDialect,
     )
     expect(q.sql).toContain('WHERE 1 = 0')
+  })
+})
+
+describe('a table tab as a query (no limit)', () => {
+  it('has no LIMIT or SQL Server paging, and writes the values in', () => {
+    const q = buildSelect(
+      { table: { schema: 'public', name: 'orders' }, columns: ['id', 'name'], filter: tree, sort: [{ column: 'id', direction: 'desc' }] },
+      postgresDialect,
+    )
+    expect(inlineValues(q.sql, q.params, 'postgres')).toBe(
+      `SELECT "id", "name" FROM "public"."orders" WHERE ("name"::text ILIKE '%50!%!_off%' ESCAPE '!' AND ("status" IN ('new', 'paid') OR "total" > '1000') AND "deleted_at" IS NULL) ORDER BY "id" DESC`,
+    )
+    expect(buildSelect({ table: { schema: 'dbo', name: 'Orders' } }, mssqlDialect).sql).toBe('SELECT * FROM [dbo].[Orders]')
+  })
+
+  it("quotes a value with a quote in it as the dialect does (MySQL's sql_mode)", () => {
+    const q = buildSelect({ table: { name: 't' }, filter: { kind: 'condition', id: 'x', column: 'c', operator: 'eq', value: "O'Brien\\" } }, mysqlDialect)
+    expect(inlineValues(q.sql, q.params, 'mysql')).toBe("SELECT * FROM `t` WHERE `c` = 'O''Brien\\\\'")
+    expect(inlineValues(q.sql, q.params, 'mysql', { noBackslashEscapes: true })).toBe("SELECT * FROM `t` WHERE `c` = 'O''Brien\\'")
   })
 })
 
