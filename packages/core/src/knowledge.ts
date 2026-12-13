@@ -216,13 +216,13 @@ export class KnowledgeBase {
    * SQL files under a folder of the knowledge base (`queries/`, `tools/`): path, size and time. The same walk as notes
    * (no links, no hidden folders, at most MAX_FILES).
    */
-  async listSql(folder: string): Promise<{ path: string; size: number; modifiedAt: string }[]> {
+  async listSql(folder: string, kind = /\.sql$/i): Promise<{ path: string; size: number; modifiedAt: string }[]> {
     // (A folder that is a link is not followed, as in the walk.)
     const start = resolveInside(this.root, folder)
     const isFolder = await lstat(start).then((i) => i.isDirectory(), () => false)
     if (!isFolder) return []
     const files: string[] = []
-    await walk(this.root, start, files, /\.sql$/i)
+    await walk(this.root, start, files, kind)
     const out = []
     for (const full of files) {
       const info = await lstat(full)
@@ -232,15 +232,18 @@ export class KnowledgeBase {
   }
 
   /** A text file of the knowledge base (an .sql file): inside it, never through a link, capped like notes. */
-  async readText(path: string): Promise<string> {
+  async readText(path: string, limit = MAX_FILE_BYTES): Promise<string> {
     const full = await realInside(this.root, path)
-    if ((await lstat(full)).size > MAX_FILE_BYTES) throw new KnowledgeError('File is too large')
-    return readNote(full)
+    if ((await lstat(full)).size > limit) throw new KnowledgeError('File is too large')
+    return readNote(full, limit)
   }
 
-  /** Writes a text file other than a note (an .sql file), with the same checks as `write`. */
+  /**
+   * Writes a text file other than a note, with the same checks as `write`: an .sql file, or a plugin's shared value
+   * (`plugins/<id>/<key>.json`).
+   */
   async writeText(path: string, content: string): Promise<string> {
-    if (!/\.sql$/i.test(path)) throw new KnowledgeError('Only .sql files are written this way')
+    if (!/\.sql$/i.test(path) && !/^plugins\/[^/]+\/[^/]+\.json$/.test(path)) throw new KnowledgeError('Only .sql files and plugin data are written this way')
     let full = await realInside(this.root, path, { write: true })
     await mkdir(dirname(full), { recursive: true })
     full = await realInside(this.root, path, { write: true })
@@ -374,9 +377,9 @@ export async function staleKnowledge(kb: KnowledgeBase, snapshot: SchemaSnapshot
 }
 
 /** A note's text: a plain file only (O_NOFOLLOW: a link swapped in after the check is refused), capped. */
-async function readNote(full: string): Promise<string> {
+async function readNote(full: string, limit = MAX_FILE_BYTES): Promise<string> {
   try {
-    return (await readCapped(full, { limit: MAX_FILE_BYTES, what: 'a note', follow: false })).toString('utf8')
+    return (await readCapped(full, { limit, what: 'a note', follow: false })).toString('utf8')
   } catch (err) {
     throw err instanceof Error && /not a plain file/.test(err.message) ? new KnowledgeError('A link inside the knowledge base is not read') : err
   }

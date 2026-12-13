@@ -15,6 +15,8 @@ import {
   describeError,
   KnowledgeBase,
   loadSqlTools,
+  pluginTools,
+  type PluginToolSource,
   schemaOverview,
   type DbTool,
   type ConnectionConfig,
@@ -55,6 +57,13 @@ export interface McpServerOptions {
   proposeConnection?: (proposal: ConnectionProposal) => Promise<void>
   /** Completes a connection before it is opened (the desktop app: a password from the user's password command). */
   prepareConnection?: (config: ConnectionConfig) => Promise<ConnectionConfig>
+  /**
+   * Plugins whose AI tools agents get (docs/specs/plugins.md): enabled and allowed ones only. A function is asked on
+   * every request, so a plugin turned off in the app is gone at the next call.
+   */
+  plugins?: PluginToolSource[] | (() => PluginToolSource[])
+  /** The language plugin tools are told (the app's). */
+  language?: string
 }
 
 const INSTRUCTIONS = `DB Mastermind gives you safe access to the user's databases.
@@ -129,60 +138,100 @@ export function createMcpServer(options: McpServerOptions): Server {
     return byName
   }
 
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: [
-      ...[...(await teamTools()).values()].map(({ tool, connections: names }) => ({
-        name: tool.name,
-        description: tool.description,
-        inputSchema: {
-          ...tool.inputSchema,
-          properties: { connection: { type: 'string', description: `Connection: ${names.join(', ')}` }, ...tool.inputSchema.properties },
-          required: single ? tool.inputSchema.required : ['connection', ...(tool.inputSchema.required ?? [])],
+  const pluginSources = () => (typeof options.plugins === 'function' ? options.plugins() : (options.plugins ?? []))
+  /** A connection's plugin tools: names taken by the built-in tools and its knowledge base's tools stay theirs. */
+  const pluginToolsOf = async (c: ConnectionConfig, team: DbTool[]) => {
+    const sources = pluginSources()
+    if (!sources.length) return []
+    const extra = options.proposeConnection ? ['propose_connection'] : []
+    const { tools } = await pluginTools(sources, { reserved: [...reserved, ...extra, ...team.map((t) => t.name)], connection: { driver: c.driver, product: db.serverInfo(c.id)?.product }, language: options.language })
+    return tools
+  }
+  /** Plugin tools by name, with the connections they are listed for. */
+  const allPluginTools = async (teamNames: Set<string>) => {
+    const byName = new Map<string, { tool: DbTool; connections: string[] }>()
+    if (!pluginSources().length) return byName
+    for (const c of connections) {
+      const team = c.knowledgeBasePath ? (await loadSqlTools(new KnowledgeBase(c.knowledgeBasePath), reserved)).tools : []
+      for (const t of await pluginToolsOf(c, team)) {
+        // (One list for every connection: a name a knowledge base's tool has elsewhere stays that tool's.)
+        if (teamNames.has(t.name)) continue
+        const entry = byName.get(t.name) ?? { tool: t, connections: [] }
+        entry.connections.push(c.name)
+        byName.set(t.name, entry)
+      }
+    }
+    return byName
+  }
+
+  server.setRequestHandler(ListToolsRequestSchema, async () => {
+    const team = await teamTools()
+    const plugin = await allPluginTools(new Set(team.keys()))
+    return {
+      tools: [
+        ...[...plugin.values()].map(({ tool, connections: names }) => ({
+          name: tool.name,
+          description: tool.description,
+          inputSchema: {
+            ...tool.inputSchema,
+            properties: { connection: { type: 'string', description: `Connection: ${names.join(', ')}` }, ...tool.inputSchema.properties },
+            required: single ? tool.inputSchema.required : ['connection', ...(tool.inputSchema.required ?? [])],
+          },
+          annotations: { readOnlyHint: true },
+        })),
+        ...[...team.values()].map(({ tool, connections: names }) => ({
+          name: tool.name,
+          description: tool.description,
+          inputSchema: {
+            ...tool.inputSchema,
+            properties: { connection: { type: 'string', description: `Connection: ${names.join(', ')}` }, ...tool.inputSchema.properties },
+            required: single ? tool.inputSchema.required : ['connection', ...(tool.inputSchema.required ?? [])],
+          },
+          annotations: { readOnlyHint: true },
+        })),
+        {
+          name: 'list_connections',
+          description: 'List the databases available through DB Mastermind.',
+          inputSchema: { type: 'object' as const, properties: {} },
+          annotations: { readOnlyHint: true },
         },
-        annotations: { readOnlyHint: true },
-      })),
-      {
-        name: 'list_connections',
-        description: 'List the databases available through DB Mastermind.',
-        inputSchema: { type: 'object' as const, properties: {} },
-        annotations: { readOnlyHint: true },
-      },
-      ...(options.proposeConnection
-        ? [
-            {
-              name: 'propose_connection',
-              description:
-                'Propose a new database connection to the user. DB Mastermind shows it to them; they review it, type the password themselves and save it (nothing is saved or connected before that). Never include a password: one in a URL is dropped. Give a url, or driver with host, port, database and user.',
-              inputSchema: {
-                type: 'object' as const,
-                properties: {
-                  name: { type: 'string', description: 'A short name for the connection, e.g. "Shop (staging)"' },
-                  url: { type: 'string', description: 'postgres://user@host:5432/db, mysql://…, sqlserver://…, JDBC strings' },
-                  driver: { type: 'string', enum: ['postgres', 'mssql', 'mysql', 'mariadb', 'sqlite', 'oracle', 'duckdb', 'clickhouse', 'bigquery', 'trino'] },
-                  host: { type: 'string' },
-                  port: { type: 'number' },
-                  database: { type: 'string' },
-                  user: { type: 'string' },
-                  filePath: { type: 'string', description: 'For SQLite and DuckDB files' },
+        ...(options.proposeConnection
+          ? [
+              {
+                name: 'propose_connection',
+                description:
+                  'Propose a new database connection to the user. DB Mastermind shows it to them; they review it, type the password themselves and save it (nothing is saved or connected before that). Never include a password: one in a URL is dropped. Give a url, or driver with host, port, database and user.',
+                inputSchema: {
+                  type: 'object' as const,
+                  properties: {
+                    name: { type: 'string', description: 'A short name for the connection, e.g. "Shop (staging)"' },
+                    url: { type: 'string', description: 'postgres://user@host:5432/db, mysql://…, sqlserver://…, JDBC strings' },
+                    driver: { type: 'string', enum: ['postgres', 'mssql', 'mysql', 'mariadb', 'sqlite', 'oracle', 'duckdb', 'clickhouse', 'bigquery', 'trino'] },
+                    host: { type: 'string' },
+                    port: { type: 'number' },
+                    database: { type: 'string' },
+                    user: { type: 'string' },
+                    filePath: { type: 'string', description: 'For SQLite and DuckDB files' },
+                  },
+                  additionalProperties: false,
                 },
-                additionalProperties: false,
+                annotations: { readOnlyHint: false, destructiveHint: false },
               },
-              annotations: { readOnlyHint: false, destructiveHint: false },
-            },
-          ]
-        : []),
-      ...DB_TOOLS.filter((t) => t.name !== 'write_knowledge' || options.allowKnowledgeWrites || connections.some((c) => c.ai?.knowledgeWrites)).map((t) => ({
-        name: t.name,
-        description: t.description,
-        inputSchema: {
-          ...t.inputSchema,
-          properties: { connection: connectionProperty, ...t.inputSchema.properties },
-          required: single ? t.inputSchema.required : ['connection', ...(t.inputSchema.required ?? [])],
-        },
-        annotations: { readOnlyHint: t.readOnly || (t.name === 'run_query' && !options.allowWrites && !connections.some((c) => c.ai?.agentWrites)) },
-      })),
-    ],
-  }))
+            ]
+          : []),
+        ...DB_TOOLS.filter((t) => t.name !== 'write_knowledge' || options.allowKnowledgeWrites || connections.some((c) => c.ai?.knowledgeWrites)).map((t) => ({
+          name: t.name,
+          description: t.description,
+          inputSchema: {
+            ...t.inputSchema,
+            properties: { connection: connectionProperty, ...t.inputSchema.properties },
+            required: single ? t.inputSchema.required : ['connection', ...(t.inputSchema.required ?? [])],
+          },
+          annotations: { readOnlyHint: t.readOnly || (t.name === 'run_query' && !options.allowWrites && !connections.some((c) => c.ai?.agentWrites)) },
+        })),
+      ],
+    }
+  })
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const { name, arguments: args = {} } = request.params
@@ -203,7 +252,8 @@ export function createMcpServer(options: McpServerOptions): Server {
       }
       const config = findConnection((args as Record<string, unknown>).connection)
       const ctx = await contextFor(config)
-      const tool = DB_TOOLS.find((t) => t.name === name) ?? (await loadSqlTools(ctx.knowledge, reserved)).tools.find((t) => t.name === name)
+      const team = DB_TOOLS.some((t) => t.name === name) ? [] : (await loadSqlTools(ctx.knowledge, reserved)).tools
+      const tool = DB_TOOLS.find((t) => t.name === name) ?? team.find((t) => t.name === name) ?? (await pluginToolsOf(config, team)).find((t) => t.name === name)
       if (!tool) throw new Error(`Unknown tool ${name}${reserved.includes(name) ? '' : ` for ${config.name}`}`)
       const stop = await options.beforeTool?.(name, args as Record<string, unknown>)
       if (stop) return { content: [{ type: 'text', text: stop }] }

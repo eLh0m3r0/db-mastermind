@@ -23,7 +23,7 @@ export interface AgentDatabase {
   serverInfo(id: string): ServerInfo | undefined
   schema(id: string): Promise<SchemaSnapshot>
   definition(id: string, object: DefinedObject): Promise<ObjectDefinition>
-  read(id: string, sql: string, options?: { maxRows?: number; parameterValues?: Record<string, string | null> }): Promise<StatementOutcome[]>
+  read(id: string, sql: string, options?: { maxRows?: number; parameterValues?: Record<string, string | null>; signal?: AbortSignal; timeoutMs?: number }): Promise<StatementOutcome[]>
   sample(id: string, table: TableRef, limit: number): Promise<QueryResult>
   explain(id: string, sql: string): Promise<ExplainResult>
   write(id: string, sql: string, confirm: ((sql: string) => Promise<boolean>) | undefined, options: { maxRows: number; session?: string }): Promise<{ outcomes: StatementOutcome[] } | { refused: string }>
@@ -44,7 +44,7 @@ export function agentDatabase(db: DatabaseService, options: { allowData: boolean
     definition: (id, object) => objectDefinition(db, id, object),
     async read(id, sql, o = {}) {
       if (!options.allowData) throw new ReadOnlyViolationError(SCHEMA_ONLY)
-      return db.runScript(id, sql, { readOnly: true, maxRows: o.maxRows, parameterValues: o.parameterValues })
+      return db.runScript(id, sql, { readOnly: true, maxRows: o.maxRows, parameterValues: o.parameterValues, signal: o.signal, timeoutMs: o.timeoutMs })
     },
     async sample(id, table, limit) {
       if (!options.allowData) throw new ReadOnlyViolationError(SCHEMA_ONLY)

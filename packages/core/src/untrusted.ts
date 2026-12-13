@@ -20,6 +20,16 @@ export const FILE_LIMITS = {
   project: 1024 * 1024,
   /** Nesting of XML and JSON a model may have (Workbench's own documents nest about 15 deep). */
   depth: 256,
+  /** A plugin package (.dbmplugin) as it is on disk. */
+  pluginPackage: 32 * 1024 * 1024,
+  /** A plugin unpacked, counted while inflating (a header may lie), and a plugin folder. */
+  pluginUnpacked: 128 * 1024 * 1024,
+  /** One file of a plugin. */
+  pluginFile: 32 * 1024 * 1024,
+  /** Files in a plugin. */
+  pluginFiles: 4000,
+  /** A plugin's plugin.json. */
+  pluginManifest: 256 * 1024,
 }
 
 export const megabytes = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`

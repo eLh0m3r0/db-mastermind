@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
-import { DatabaseService, type ConnectionConfig } from '@dbmastermind/core'
+import { DatabaseService, loadPluginTools, type ConnectionConfig, type PluginToolSource } from '@dbmastermind/core'
 import { allowFiles, connectionFromUrl, connectionsFromFile } from './connection-args.js'
 import { createMcpServer } from './server.js'
 
@@ -26,6 +26,8 @@ Options:
   --allow-knowledge-writes  Let agents create knowledge base files
   --schema-only          Never return table contents, only schema
   --read-only            Mark all connections read-only (enforced by the database where supported)
+  --plugin <path>        A DB Mastermind plugin (folder or .dbmplugin file) whose AI tools agents get; repeatable.
+                         Its tools run in a sandbox and only read, through the same guard as run_query.
 
 Tip: the DB Mastermind desktop app can run as an MCP server with your saved connections and keychain passwords.
 See Settings → MCP server in the app.
@@ -37,6 +39,7 @@ Examples:
 
 function parseArgs(argv: string[]) {
   const connections: ConnectionConfig[] = []
+  const plugins: string[] = []
   const flags = { allowWrites: false, allowKnowledgeWrites: false, schemaOnly: false, readOnly: false }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!
@@ -79,6 +82,9 @@ function parseArgs(argv: string[]) {
       case '--read-only':
         flags.readOnly = true
         break
+      case '--plugin':
+        plugins.push(next())
+        break
       case '-h':
       case '--help':
         process.stdout.write(HELP)
@@ -89,7 +95,7 @@ function parseArgs(argv: string[]) {
     }
   }
   if (flags.readOnly) for (const c of connections) c.readOnly = true
-  return { connections, flags }
+  return { connections, flags, plugins }
 }
 
 /** The version agents see (serverInfo): the package's own, from the package.json beside dist/ (or src/). */
@@ -102,13 +108,19 @@ function packageVersion(): string | undefined {
 }
 
 async function main() {
-  const { connections, flags } = parseArgs(process.argv.slice(2))
+  const { connections, flags, plugins: pluginPaths } = parseArgs(process.argv.slice(2))
   if (connections.length === 0) {
     process.stderr.write(HELP)
     process.exit(1)
   }
+  const plugins: PluginToolSource[] = []
+  for (const path of pluginPaths) {
+    const plugin = await loadPluginTools(path, { appVersion: packageVersion() })
+    if (plugins.some((p) => p.manifest.id === plugin.manifest.id)) throw new Error(`--plugin ${path}: ${plugin.manifest.id} is given twice`)
+    plugins.push(plugin)
+  }
   const db = new DatabaseService()
-  const server = createMcpServer({ db, connections, ...flags, version: packageVersion() })
+  const server = createMcpServer({ db, connections, ...flags, version: packageVersion(), plugins })
   await server.connect(new StdioServerTransport())
   const shutdown = async () => {
     await db.disconnectAll()

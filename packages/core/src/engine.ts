@@ -60,9 +60,14 @@ const UNCONFIRMED_TIMEOUT_MS = 60_000
  */
 const PG_STANDARD_STRINGS = `SELECT set_config('standard_conforming_strings', 'on', true)`
 /** That, and a time limit where the session has none (pg_sleep and friends). */
-const PG_GUARD_SETTINGS = `${PG_STANDARD_STRINGS}, set_config('statement_timeout', CASE WHEN current_setting('statement_timeout') = '0' THEN '${UNCONFIRMED_TIMEOUT_MS}ms' ELSE current_setting('statement_timeout') END, true)`
+const pgGuardSettings = (ms: number) =>
+  `${PG_STANDARD_STRINGS}, set_config('statement_timeout', CASE WHEN current_setting('statement_timeout') = '0' THEN '${Math.round(ms)}ms' ELSE current_setting('statement_timeout') END, true)`
 /** (SQL Server's limit and a stream's first-batch limit are the app's own timer: tests shorten it with DBM_UNCONFIRMED_TIMEOUT_MS.) */
 const appUnconfirmedTimeoutMs = () => Number(process.env.DBM_UNCONFIRMED_TIMEOUT_MS) || UNCONFIRMED_TIMEOUT_MS
+/** The longest limit a caller may give the guarded path for one run (`RunScriptOptions.timeoutMs`). */
+export const MAX_GUARD_TIMEOUT_MS = 300_000
+/** A caller's own limit for one guarded run, bounded: there is always one, at most MAX_GUARD_TIMEOUT_MS. */
+const guardLimitMs = (ms: number | undefined) => (ms === undefined || !Number.isFinite(ms) ? undefined : Math.min(Math.max(Math.round(ms), 1000), MAX_GUARD_TIMEOUT_MS))
 
 /** Whether a filter has free-form SQL of its own (typed in the grid, or written by AI). */
 const hasRawFilter = (node: FilterNode | undefined): boolean => !!node && (node.kind === 'raw' ? !!node.sql.trim() : node.kind === 'group' ? node.children.some(hasRawFilter) : false)
@@ -90,6 +95,11 @@ export interface RunScriptOptions {
    * transaction that is always rolled back (unconfirmed AI queries; a SELECT may call a function that writes).
    */
   readOnly?: boolean
+  /**
+   * The guarded path's time limit for this run in place of its 60 s (a plugin's query deadline): bounded to 1 s …
+   * 300 s, and it only replaces the limit, never removes it. Ignored outside the guarded path.
+   */
+  timeoutMs?: number
   /**
    * A SQL editor tab's run: follows the connection's commit mode (`manualCommit` opens a transaction before the
    * first statement that changes something) and notes a statement that committed an open transaction on its own.
@@ -505,6 +515,7 @@ export class DatabaseService {
     const outcomes: StatementOutcome[] = []
     let inTransaction = false
     let usedTransaction = false
+    const ownLimit = guardLimitMs(options.timeoutMs)
     const broken = (sql: string, at: number) => {
       const error = new GuardBrokenError()
       console.error(`[dbm] ${error.message} (${driver})`)
@@ -516,7 +527,7 @@ export class DatabaseService {
       if (!dialect.beginReadOnly || driver === 'duckdb') return
       const sql =
         driver === 'postgres'
-          ? `${dialect.beginReadOnly}; ${PG_GUARD_SETTINGS}`
+          ? `${dialect.beginReadOnly}; ${pgGuardSettings(ownLimit ?? UNCONFIRMED_TIMEOUT_MS)}`
           : driver === 'mssql' && (own || session.startsWith('readonly-shared-'))
             ? `SET LOCK_TIMEOUT ${READ_LOCK_TIMEOUT_MS}; ${dialect.beginReadOnly}`
             : dialect.beginReadOnly
@@ -539,7 +550,8 @@ export class DatabaseService {
     // engines' limit, unless the connection has a request timeout of its own. (Cancelling is safe: what runs here
     // reads, or writes #temp tables only, and is rolled back.)
     const ownTimeout = Number((entry.config.options as { requestTimeout?: unknown } | undefined)?.requestTimeout ?? 0)
-    const limit = driver === 'mssql' && !ownTimeout ? AbortSignal.timeout(appUnconfirmedTimeoutMs()) : undefined
+    const limitMs = ownLimit ?? appUnconfirmedTimeoutMs()
+    const limit = driver === 'mssql' && !ownTimeout ? AbortSignal.timeout(limitMs) : undefined
     const signal = limit ? (options.signal ? AbortSignal.any([options.signal, limit]) : limit) : options.signal
     try {
       // MySQL's sql_mode decides how its strings read (backslashes, double quotes): asked of this session.
@@ -554,7 +566,7 @@ export class DatabaseService {
           const mariadb = /mariadb/i.test(String(r?.rows[0]?.[1] ?? ''))
           const name = mariadb ? 'max_statement_time' : 'max_execution_time'
           const [limit] = await entry.driver.execute(`SELECT @@SESSION.${name}`, { session })
-          if (Number(limit?.rows[0]?.[0] ?? 0) === 0) await entry.driver.execute(`SET SESSION ${name} = ${mariadb ? UNCONFIRMED_TIMEOUT_MS / 1000 : UNCONFIRMED_TIMEOUT_MS}`, { session })
+          if (Number(limit?.rows[0]?.[0] ?? 0) === 0) await entry.driver.execute(`SET SESSION ${name} = ${mariadb ? Math.ceil((ownLimit ?? UNCONFIRMED_TIMEOUT_MS) / 1000) : (ownLimit ?? UNCONFIRMED_TIMEOUT_MS)}`, { session })
         }
       }
       const verdict = readVerdict(script, driver, { modes, profile })
@@ -585,7 +597,7 @@ export class DatabaseService {
         } catch (err) {
           failed = true
           const timedOut = limit?.aborted && !options.signal?.aborted
-          outcomes.push({ sql: s.text, start: s.start, end: s.end, error: timedOut ? { message: `Stopped after ${Math.round(appUnconfirmedTimeoutMs() / 1000)} s: SQL nobody confirmed has a time limit here.` } : describeError(err), durationMs: Date.now() - started })
+          outcomes.push({ sql: s.text, start: s.start, end: s.end, error: timedOut ? { message: `Stopped after ${Math.round(limitMs / 1000)} s: SQL nobody confirmed has a time limit here.` } : describeError(err), durationMs: Date.now() - started })
         }
         // (SQL Server's last batch is checked as it is rolled back, in end().)
         const last = s === verdict.statements.at(-1)
