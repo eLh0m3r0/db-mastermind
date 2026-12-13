@@ -1,0 +1,382 @@
+# Plugins (1.6.0)
+
+A plugin adds its own screens and AI tools on top of a database connection: a viewer for one system's log table,
+a job monitor for a scheduler's tables, a migration history, an order inspector for an ERP. What it shows is the
+plugin's business; what it may do with the database is decided by the app.
+
+This file is the design and the contract. The author's guide is `docs/plugins.md`; the public promise about safety
+is in `SECURITY.md`.
+
+## Principles
+
+1. **A plugin is code from somebody else.** It runs with no Node, no Electron API, no network and no file system.
+   Everything it does goes through a small API the app answers from the main process.
+2. **The database is reached only through the guarded read path** (`runScript(…, { readOnly: true })`, the agent
+   profile: one read per call, the allowlist, the read-only transaction that is always rolled back). A plugin never
+   gets `DatabaseService`. API version 0 has no write: a plugin that wants to change data opens the SQL in a query
+   tab, where the user runs it.
+3. **A plugin is bound to the connection it was opened on.** No API member takes a connection id. It learns the
+   connection's name, driver and database, never its host, user or password.
+4. **Installing is the user's own act** (or the organization's, through the managed configuration). Nothing is
+   loaded from a shared folder silently.
+5. **The UX rules of Milestone 11 hold**: no new toolbar button, nothing shown before it is relevant (a plugin's
+   view appears where its `when` holds), no new settings beyond the list of installed plugins.
+6. **The API is experimental** (`apiVersion: 0`) until a second real plugin has used it: members are added only
+   when a plugin needs them, and the guide says so.
+7. **No marketplace, no driver plugins.** Both stay as the roadmap has them.
+
+## What a plugin can contribute
+
+| Contribution | What it is | Where the user meets it |
+|---|---|---|
+| **View** | A screen in a tab, drawn by the plugin's own HTML/JS in a sandboxed frame | The connection's context menu and the command palette (scope `connection`); a table's context menu in the tree and in the table tab (scope `table`) |
+| **Action** | A menu item that opens one of the plugin's views with something in hand: a table, a row, the connection | Context menu of a table, of a row in the grid, of the connection |
+| **AI tools** | Functions the assistant and MCP agents can call, written in JavaScript, run in a sandbox with no I/O except guarded reads | The assistant's and agents' tool lists for matching connections |
+
+Each contribution has a `when`: a view for a log table shows only on connections that have such a table.
+
+Reserved for later, named here so the manifest doesn't need to change shape: row detail panels, dashboard tiles,
+cell renderers, importers/exporters, writes with confirmation, a declared list of network hosts.
+
+## Package
+
+A folder, or the same folder zipped as `<name>.dbmplugin`, with `plugin.json` at its root:
+
+```json
+{
+  "id": "example.migration-history",
+  "name": "Migration history",
+  "version": "1.0.0",
+  "apiVersion": 0,
+  "description": "Shows which schema migrations ran and when.",
+  "author": "Example Ltd.",
+  "homepage": "https://example.com/plugin",
+  "minAppVersion": "1.6.0",
+  "permissions": ["read"],
+  "locales": { "cs": { "name": "Historie migrací", "views.history.title": "Historie migrací" } },
+  "contributes": {
+    "views": [
+      {
+        "id": "history",
+        "title": "Migration history",
+        "icon": "history",
+        "entry": "index.html",
+        "scope": "connection",
+        "when": { "tables": [{ "columns": ["installed_rank", "version", "script", "installed_on", "success"] }] }
+      }
+    ],
+    "actions": [
+      { "id": "open-row", "title": "Show in migration history", "on": "row", "view": "history",
+        "when": { "tables": [{ "columns": ["installed_rank", "version", "script"] }] } }
+    ],
+    "tools": { "entry": "tools.js", "prefix": "migrations" }
+  }
+}
+```
+
+- `id`: `[a-z0-9][a-z0-9.-]{2,63}`, lower case. It names the install folder, the storage and the frame's host.
+- `version`: semver. `apiVersion`: an integer; a plugin for a newer API than the app knows is refused with "needs a
+  newer DB Mastermind". `minAppVersion` is checked the same way.
+- `permissions`: `read` (query the connection it is opened on) and `ai-tools` (implied by `contributes.tools`).
+  Shown to the user in words before installing. Unknown permissions refuse the install (a newer plugin).
+- `locales`: flat overrides by language for `name`, `description`, `views.<id>.title`, `actions.<id>.title`. The
+  plugin's own UI text is its own (it is told the app's language).
+- `icon`: a name from the app's icon set (allowlist in `plugin-icons.ts`); unknown → the generic plugin icon.
+- `when` (all given parts must hold):
+  - `drivers`: driver ids (`postgres`, `mysql`, `mariadb`, `mssql`, `oracle`, `sqlite`, `duckdb`, `clickhouse`,
+    `bigquery`, `trino`); CockroachDB is `postgres` with `products: ["CockroachDB"]`.
+  - `products`: `serverInfo().product` values.
+  - `tables`: a list of table shapes; the condition holds when at least one table or view matches one shape. A
+    shape has `columns` (every name must exist; compared case-insensitively) and optionally `name` (a glob,
+    case-insensitive: `*log`, `flyway_schema_history`) and `schema` (a glob).
+  - no `when`: always.
+- View `scope`: `connection` (one entry per connection; the view receives every matching table as `matches`) or
+  `table` (one entry per matching table; the view receives it as `target`).
+- Action `on`: `connection`, `table` or `row`. A row action is offered on rows of tables that match its `when`; the
+  view receives the table and the row's values (as the grid has them, `CellValue`s) as `target`.
+
+### Limits and refusals (core/untrusted.ts)
+
+- Package: at most 32 MB zipped, 128 MB unpacked, 4,000 files, one file at most 32 MB; the unpacked size is counted
+  while inflating (a header may lie). `plugin.json` at most 256 KB.
+- Paths: relative, `/`-separated, no `..`, no absolute path, no drive letter, no backslash, no control characters,
+  no name that differs from another only by case; a folder with a symbolic link inside is refused (lstat).
+- Names and texts from the manifest lose control characters and bidi overrides and are bounded
+  (`cleanImportedModel`'s rules).
+- A path under `@dbm/` is reserved for the app (see the SDK below) and refused in a package.
+
+## Installing, updating, removing
+
+`main/plugins.ts` owns the registry `<data>/plugins.json` and the folders `<data>/plugins/<id>/` (the unpacked
+package) and `<data>/plugin-data/<id>/` (its storage).
+
+- **Settings → Plugins** lists installed plugins: name, version, author, description, what it may do (in words),
+  where it came from, an enable switch, Remove. Two buttons: **Install plugin…** (a `.dbmplugin` file) and **Load
+  from folder…** (development: the folder is used in place, not copied; it reloads when its files change and has a
+  Reload button).
+- Dropping a `.dbmplugin` on the window, or opening one with the app, starts the same install.
+- Before anything is copied, a dialog shows the name, author, version, the description and the permissions in
+  words, and says: "A plugin is code from its author. Install only plugins you trust." Installing over the same id
+  shows the old and the new version (an update, or a downgrade said plainly).
+- Unpacking goes into a temporary folder beside the target, is checked, and is renamed into place; a failed install
+  leaves the old version working.
+- Removing deletes the folder and asks whether the plugin's data on this computer should go too (default: keep).
+  Open tabs of the plugin show "This plugin is not installed any more."
+- The registry keeps the SHA-256 of the package file (or, for a folder, nothing). Paths from the renderer go through
+  `checkChosenPath`.
+
+### Organizations
+
+`managed.json`:
+
+```json
+{
+  "plugins": [{ "path": "\\\\server\\share\\plugins\\migration-history.dbmplugin", "sha256": "…" }],
+  "policies": { "allowPlugins": true, "allowedPlugins": ["example.migration-history"] }
+}
+```
+
+- `plugins`: installed for everybody at start (and updated when the file's hash changes); marked "installed by your
+  organization"; can't be removed or disabled. With `sha256` a file that doesn't match is refused.
+- `allowPlugins: false`: no plugin loads, the Plugins section says the organization turned plugins off.
+- `allowedPlugins`: only these ids may be installed or run.
+
+### Team folder
+
+`<team folder>/plugins/*.dbmplugin` are **offered**, never installed: the Plugins section lists them under "From
+your team" with Install (or Update when the version is higher than the installed one), and a notice says so once
+per file hash. Anyone who can write to a shared folder must not get to run code on a colleague's computer without
+that colleague's click — the same rule as for `passwordCommand`.
+
+## Running a view
+
+A plugin tab (`kind: 'plugin'` with `pluginId`, `viewId`, `target?`, `payload?`, `state?`) shows
+
+```html
+<iframe sandbox="allow-scripts allow-forms" src="dbm-plugin://<id>/<entry>?…"></iframe>
+```
+
+- `dbm-plugin` is a privileged scheme (`standard`, `secure`, `supportFetchAPI`, `corsEnabled`) served by
+  `protocol.handle` from the plugin's folder: a path is resolved on the real path inside the folder (no-follow), the
+  content type comes from an extension allowlist (html, js, mjs, css, json, svg, png, jpg, jpeg, gif, webp, avif,
+  ico, woff, woff2, wasm, txt, md, map), anything else is 404. Responses carry `Access-Control-Allow-Origin: *`
+  (the frame's origin is opaque), `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` and, for HTML:
+
+  ```
+  Content-Security-Policy: default-src 'none'; script-src dbm-plugin://<id> 'wasm-unsafe-eval';
+    style-src dbm-plugin://<id> 'unsafe-inline'; img-src dbm-plugin://<id> data: blob:;
+    font-src dbm-plugin://<id> data:; media-src dbm-plugin://<id> data: blob:; worker-src blob:;
+    connect-src dbm-plugin://<id>; form-action 'none'; base-uri 'none'; frame-src 'none'; object-src 'none'
+  ```
+
+- No `allow-same-origin`: the frame has an opaque origin, so no cookies, `localStorage` or IndexedDB (the API has
+  storage), and it can't reach the app's page. No `allow-popups`, `allow-modals`, `allow-downloads`,
+  `allow-top-navigation`; no `allow` attribute (no clipboard read, camera, …). `allow-forms` only so `submit`
+  events fire; `form-action 'none'` stops the submission itself.
+- The app's page allows the frame with `frame-src dbm-plugin:` in its own CSP.
+- **Nothing leaves the frame.** Main refuses (a) any navigation of a plugin frame to a URL that isn't its own
+  plugin's (`will-frame-navigate`), and (b) any request made by a plugin frame whose URL isn't `dbm-plugin:`,
+  `data:` or `blob:` (`session.webRequest.onBeforeRequest`, by the request's frame). CSP is the first wall, these
+  are the second: a frame can navigate itself, which CSP doesn't stop.
+- Tabs stay mounted like the app's other tabs. A tab whose plugin is disabled, removed or refused by policy shows
+  a plain message instead of the frame.
+
+### The bridge
+
+- The frame loads the app's SDK from `dbm-plugin://<id>/@dbm/sdk.js` (served by the app, never from the package),
+  the theme from `@dbm/theme.css` and types from `@dbm/dbm.d.ts`.
+- After the frame's `load`, the page posts one `{ type: 'dbm:init', port }` message to it with a `MessagePort`;
+  everything else goes over the port. The page accepts nothing from the frame on `window` messages.
+- Every call is `{ id, method, args }` → `{ id, ok, value | error }`. The page forwards it to main as
+  `pluginCall(tabId, method, args)`; **main** looks the tab up in its own table of open plugin tabs (registered when
+  the tab opened, with its plugin and connection), checks the method against the plugin's permissions and the API
+  version, validates the arguments, and answers. The renderer is a relay: it adds nothing a frame could forge.
+- Methods the page itself answers (it owns the tabs and the toasts) are still validated in main first
+  (`pluginCall` returns an instruction for the page: open this tab, show this toast).
+- Unknown methods and arguments of the wrong shape are errors, never ignored.
+
+### API version 0 (`window.dbm`, also the default export of `@dbm/sdk.js`)
+
+```ts
+interface Dbm {
+  /** Resolved once the bridge is up. */
+  ready: Promise<DbmContext>
+  db: {
+    /** One read-only statement. Parameters are `:name` in the SQL, bound, never pasted. */
+    query(sql: string, options?: { params?: Record<string, string | number | boolean | null>; maxRows?: number; timeoutMs?: number; signal?: AbortSignal }): Promise<DbmResult>
+    /** Tables and views with columns, keys and indexes, as the app's explorer knows them. */
+    schema(options?: { refresh?: boolean }): Promise<DbmSchema>
+  }
+  ui: {
+    setTitle(title: string): void
+    toast(message: string, options?: { kind?: 'info' | 'success' | 'error' }): void
+    /** A new query tab on this connection with this text. Nothing runs. */
+    openQuery(query: { sql: string; title?: string }): Promise<void>
+    /** The app's own table tab. */
+    openTable(table: { schema?: string; name: string }): Promise<void>
+    /** Another tab of this plugin on this connection; `beside` shows it next to this one. */
+    openView(viewId: string, options?: { payload?: unknown; title?: string; beside?: boolean }): Promise<void>
+    copyText(text: string): Promise<void>
+    /** The app's save dialog, then a file written piece by piece. Resolves to null when the user cancels. */
+    createFile(options: { suggestedName: string }): Promise<DbmFile | null>
+    /** Puts text into the assistant's input for this connection. The user sends it. */
+    askAssistant(text: string): Promise<void>
+  }
+  storage: {
+    /** This computer, this plugin, this connection (or every connection with scope 'plugin'). */
+    local: DbmStore & { forPlugin: DbmStore }
+    /** The connection's knowledge base (`plugins/<id>/<key>.json`): shared with the team when it is. */
+    shared: DbmStore & { available: boolean }
+  }
+  /** Saved with the tab: comes back as `context.state` when the workspace is restored. */
+  state: { set(value: unknown): void }
+  on(event: 'theme' | 'language' | 'visibility' | 'connection', listener: (value: unknown) => void): () => void
+}
+
+interface DbmContext {
+  apiVersion: 0
+  appVersion: string
+  plugin: { id: string; version: string }
+  view: { id: string }
+  connection: { name: string; driver: string; product?: string; serverVersion?: string; database?: string; readOnly: boolean; environment?: string; connected: boolean }
+  /** scope 'table' and actions: what the view was opened on. */
+  target?: { table?: { schema?: string; name: string }; row?: Record<string, CellValue> }
+  /** scope 'connection': the tables that made `when` hold. */
+  matches: { schema?: string; name: string }[]
+  payload?: unknown
+  state?: unknown
+  language: string
+  theme: 'light' | 'dark'
+  highContrast: boolean
+  platform: 'mac' | 'windows' | 'linux'
+  timeZone: string
+}
+
+interface DbmResult { columns: { name: string; type: string }[]; rows: CellValue[][]; truncated: boolean; durationMs: number }
+interface DbmStore { get(key: string): Promise<unknown>; set(key: string, value: unknown): Promise<void>; remove(key: string): Promise<void>; keys(): Promise<string[]> }
+interface DbmFile { write(text: string): Promise<void>; close(): Promise<void>; abort(): Promise<void> }
+```
+
+Rules main enforces:
+
+- **query**: `runScript(connection, sql, { readOnly: true, parameterValues, maxRows, signal })`, so everything in
+  the read-only guard applies (one statement that starts as a read, refused calls, the read-only transaction).
+  `maxRows` defaults to 1,000 and is capped at 50,000 (`truncated` says when more existed). `timeoutMs` defaults to
+  30,000 and is capped at 300,000; the app aborts the statement at the deadline (the guard's own 60 s limit is
+  raised to the deadline for that call, never removed). At most 3 plugin statements run on one connection at a
+  time; the rest wait in order (the PostgreSQL pool has six clients and the grid needs some). A closed tab cancels
+  its statements. Values are `CellValue`s. Plugin reads are not written to the history (like the grid's own reads).
+  The connection is connected on demand (`ensureConnected`), exactly as for the app's tabs; a connection that needs
+  a password asks the user in the app's own prompt.
+- **Errors** are `{ code, message, position? }` with `code` one of `CANCELLED`, `TIMEOUT`, `REFUSED` (the guard),
+  `SQL` (the database's own error), `DISCONNECTED`, `PERMISSION`, `LIMIT`, `INVALID` (a bad argument), `UNKNOWN`.
+- **schema**: the cached snapshot, trimmed to `{ tables: [{ schema, name, kind: 'table' | 'view', comment?,
+  rowEstimate?, columns: [{ name, type, nullable, primaryKey, comment? }], indexes: [{ name, columns, unique }],
+  foreignKeys: [{ columns, references: { schema?, table, columns } }] }] }`.
+- **openQuery / openTable / openView**: only on the tab's own connection; `openView` only views of the same
+  plugin; `payload` at most 256 KB of JSON.
+- **copyText**: at most 16 MB.
+- **createFile**: the app's save dialog decides the path (the plugin only suggests a name, cleaned of path
+  separators); the plugin never learns it. Writes append UTF-8 text; a file is closed when its tab closes. At most
+  2 open files per tab.
+- **askAssistant**: refused with `PERMISSION` when AI is off for the connection (`aiAccess`), and when the
+  connection shares only its schema with AI (text from a plugin is row data as far as anyone can tell). Otherwise
+  it opens the AI panel with the text in the input; nothing is sent until the user sends it.
+- **storage**: keys are `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`; a value is JSON of at most 1 MB; a plugin's local data
+  at most 32 MB. `local` lives in `<data>/plugin-data/<id>/<connection id>.json` and `…/plugin.json` (atomic
+  writes). `shared` is the connection's knowledge base, `plugins/<id>/<key>.json`, written pretty-printed with a
+  final newline and only when the text changes; contained on the real path and opened no-follow like every
+  knowledge base file. A plugin must treat what it reads there as written by somebody else.
+- **state**: JSON of at most 256 KB, saved with the tab.
+- **Events**: `theme` (`{ theme, highContrast }`), `language`, `visibility` (`{ visible }`: the tab is in front or
+  not, so a plugin can stop refreshing), `connection` (`{ connected }`).
+
+### Look and feel
+
+`@dbm/theme.css` carries the app's design tokens as CSS variables (colors, fonts, radii, spacing; light, dark and
+high contrast, switched by attributes the SDK keeps on `<html>`: `data-theme`, `data-contrast`) and a small set of
+classes so a plain HTML plugin looks like the app without a framework: `dbm-button`, `dbm-input`, `dbm-select`,
+`dbm-table`, `dbm-toolbar`, `dbm-badge`, `dbm-empty`, `dbm-mono`. The values are generated from the app's own
+stylesheet at build time, so they can't drift.
+
+### Keys
+
+A focused frame swallows the app's shortcuts. The SDK forwards a `keydown` that carries Ctrl/⌘ (or is a function
+key) and that the plugin didn't `preventDefault()`; the page runs it only when it is one of the app's own keymap
+commands that make sense from a plugin tab (close tab, new tab, next/previous tab, command palette, settings,
+toggle sidebar, AI panel). Copy, paste, cut, undo, select all and find are never forwarded.
+
+## AI tools
+
+`contributes.tools.entry` is one JavaScript file (a classic script; bundle it). It runs in **QuickJS compiled to
+WebAssembly** (`quickjs-emscripten-core` with the single-file sync variant, exact versions pinned) inside core, so
+the same tools work in the app's assistant, the app's MCP endpoint, the `--mcp` child and `dbmastermind-mcp
+--plugin <dir or file>`. The sandbox has the language and nothing else: no `fetch`, timers, `require`, file or
+process access.
+
+```js
+dbm.tools.register({
+  name: 'search',
+  description: 'Finds log records by text and time.',
+  inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
+  async run(input, ctx) {
+    const r = await ctx.db.query('select … where message ilike :q', { params: { q: `%${input.text}%` }, maxRows: 50 })
+    return { rows: r.rows }
+  },
+})
+```
+
+- The tool's public name is `<prefix>_<name>` (`prefix`: `[a-z][a-z0-9_]{1,23}`); a name that collides with a
+  built-in tool, a knowledge base tool or another plugin's tool is dropped with a warning in the Plugins section.
+- `ctx`: `connection` (as in `DbmContext`), `matches`, `db.query` and `db.schema` (through `ToolContext.db`, the
+  `AgentDatabase` view: "schema only" connections refuse `query` by themselves), `storage.shared.get(key)` (read
+  only), `language`. Every statement is reported to `onExecuted` (the audit log), as the built-in tools do.
+- Tools are listed for a connection when the plugin is enabled, AI may use the connection, and `when` of
+  `contributes.tools` (optional; defaults to the union of the views' `when`) holds for what is known without
+  connecting (drivers); the rest of `when` is checked when a tool is called and answered with a sentence the model
+  can act on.
+- Limits per call: 128 MB of memory, 1 MB of stack, 60 s of running JavaScript (interrupt handler), 180 s in all,
+  40 statements, 5,000 rows per statement, a result of at most 100,000 characters (cut with a note saying how to
+  ask for less). A fresh sandbox for every call: nothing is kept between calls or between connections.
+- The list of tools (names, descriptions, schemas) is read by running the file once with no database behind it and
+  cached by the package's hash.
+- A value that is not a string is returned as JSON. Errors go through `modelError`.
+- Tools are read-only (`readOnly: true`).
+
+## What is where
+
+| Piece | Place |
+|---|---|
+| Manifest types, validation, `when` matching, package reading and limits | `packages/core/src/plugins/` (`manifest.ts`, `when.ts`, `package.ts`) |
+| Tool sandbox, `pluginTools(plugins, …)` → `DbTool[]` | `packages/core/src/plugins/tools.ts`, `sandbox.ts` |
+| Registry, install/remove, managed and team plugins, storage, the protocol, request and navigation blocking, `pluginCall` | `apps/desktop/src/main/plugins/` |
+| The API's types as plugins see them | `packages/plugin-sdk/dbm.d.ts` (served as `@dbm/dbm.d.ts`, copied into the template) |
+| SDK and theme served to frames | `packages/plugin-sdk/sdk.js`, `theme.css` (generated) |
+| Tab, frame, relay, menus, palette, Settings → Plugins | `apps/desktop/src/renderer/src/features/plugins/` |
+| MCP | `createMcpServer({ plugins })`, `dbmastermind-mcp --plugin` |
+| Examples | `examples/plugins/hello` (plain HTML, no build: every API member once) and `examples/plugins/migration-history` (TypeScript + Vite, a view, a row action and tools; Flyway, EF Core, Rails/ActiveRecord, Django, Liquibase, Alembic, Knex and Prisma tables) |
+| Guide | `docs/plugins.md` (authors), `docs/plugins.html` (the website), a section on the home page |
+
+## Tests
+
+- **Unit** (`packages/core/test/plugins-*.test.ts`, `apps/desktop/test/plugins-*.test.ts`): manifest validation
+  (every refusal has a case), `when` matching, hostile packages (zip slip, absolute paths, a symbolic link, case
+  twins, a lying size header, too many files, a `@dbm/` path), storage keys and limits, the call table (every
+  method × permission × bad argument; a method not in the table is refused — the test fails when a member is added
+  without a row), tool sandbox (no globals beyond the language, memory and time limits hold, an endless loop is
+  stopped, results are cut, names collide safely), `ui-coverage` for the new texts.
+- **Integration** (`packages/core/test/plugins.integration.test.ts`): plugin reads and tool reads on PostgreSQL go
+  through the guard (a write, `SELECT setval(…)`, two statements, a `COPY … TO PROGRAM` are refused); parameters
+  bind; the deadline stops `pg_sleep`; the per-connection limit queues.
+- **E2E** (`e2e/flow121.mjs`: the examples end to end — install from a file, the view appears only on a matching
+  connection, queries, storage, the tab's state after a reload, open as query, a file written through a stubbed
+  dialog, theme switch, removal; `e2e/flow122.mjs`: a hostile plugin — `fetch`, `XMLHttpRequest`, `WebSocket`,
+  `sendBeacon`, an `<img>`, a `<link rel=prefetch>`, a form post, navigating itself, `window.open`, `top.location`,
+  reaching `parent`, a path with `..` in its own scheme, an unknown method, a write, another plugin's storage key
+  with `../`; a local HTTP server counts requests and must see none).
+- CI: the examples are built and packed in the `unit` job; the hostile flow runs with the other e2e flows.
+
+## Not in version 0
+
+Writes (even confirmed ones), network access, panels inside the app's own screens, plugins that add drivers or
+change the editor or the grid, a marketplace, signatures (the organization's `sha256` pin is what there is).
