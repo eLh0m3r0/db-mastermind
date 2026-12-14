@@ -4,7 +4,8 @@ import { describeError } from '../engine.js'
 import { splitStatements } from '../sql-split.js'
 import { cleanName, cleanText } from '../untrusted.js'
 import type { DriverId } from '../types.js'
-import { pluginConnectionInfo, pluginParams, pluginResult, pluginSchema, boundedNumber, PluginCallError, storageKey } from './api.js'
+import { ReadOnlyViolationError } from '../driver.js'
+import { connectionFailure, pluginConnectionInfo, pluginParams, pluginResult, pluginSchema, boundedNumber, PluginCallError, storageKey } from './api.js'
 import type { PluginManifest } from './manifest.js'
 import { callSandboxTool, listSandboxTools, TOOL_LIMITS, type SandboxLimits, type SandboxToolDefinition } from './sandbox.js'
 import { sharedGet } from './shared-store.js'
@@ -162,10 +163,15 @@ function pluginTool(source: PluginToolSource, short: string, name: string, descr
             throw new Error((err as Error).message)
           }
           if (splitStatements(sql, config.driver).filter((s) => s.text).length !== 1) throw new Error('Refused: one statement per query.')
-          const outcomes = await ctx.db.read(ctx.connectionId, sql, { maxRows, parameterValues: params, signal: controller.signal })
+          let outcomes: Awaited<ReturnType<typeof ctx.db.read>>
+          try {
+            outcomes = await ctx.db.read(ctx.connectionId, sql, { maxRows, parameterValues: params, signal: controller.signal })
+          } catch (err) {
+            throw new Error(toolFailure(ctx, err))
+          }
           for (const outcome of outcomes) ctx.onExecuted?.(outcome)
           const failed = outcomes.find((x) => x.error)
-          if (failed?.error) throw new Error(modelError(ctx, failed.error))
+          if (failed?.error) throw new Error(connectionFailure(failed.error) ?? modelError(ctx, failed.error))
           const result = outcomes[0]?.results?.find((r) => r.fields.length) ?? outcomes[0]?.results?.[0]
           if (!result) return { columns: [], rows: [], truncated: false, durationMs: outcomes[0]?.durationMs ?? 0 }
           return pluginResult(result, maxRows)
@@ -173,7 +179,11 @@ function pluginTool(source: PluginToolSource, short: string, name: string, descr
         async schema(raw: unknown) {
           const o = (raw ?? {}) as Record<string, unknown>
           for (const k of Object.keys(o)) if (k !== 'refresh') throw new Error(`Unknown schema option ${k}`)
-          return pluginSchema(await ctx.db.schema(ctx.connectionId))
+          try {
+            return pluginSchema(await ctx.db.schema(ctx.connectionId))
+          } catch (err) {
+            throw new Error(toolFailure(ctx, err))
+          }
         },
         async sharedGet(key: string) {
           if (!ctx.knowledge) return undefined
@@ -204,4 +214,16 @@ function pluginTool(source: PluginToolSource, short: string, name: string, descr
       }
     },
   }
+}
+
+/**
+ * A failure that reaches a tool's code: the guard's refusals and the database's own errors as the model would see
+ * them, a connection failure as a fixed sentence (never the host, user, port or a path), anything else as one line.
+ */
+function toolFailure(ctx: ToolContext, err: unknown): string {
+  const failure = connectionFailure(err)
+  if (failure) return failure
+  if (err instanceof ReadOnlyViolationError || err instanceof PluginCallError) return err.message
+  if ((err as { name?: string })?.name === 'AbortError' || ctx.signal?.aborted) return 'Cancelled.'
+  return 'The query could not be run.'
 }

@@ -1,3 +1,5 @@
+import { isPasswordProblem } from '../driver.js'
+import { isUnreachableError } from '../network-errors.js'
 import type { ConnectionConfig, QueryResult, SchemaSnapshot, ServerInfo, CellValue } from '../types.js'
 
 /**
@@ -88,6 +90,43 @@ export class PluginCallError extends Error {
   ) {
     super(message)
   }
+}
+
+/**
+ * What a plugin is told when reaching or signing in to the server failed: a fixed sentence by kind, never the
+ * driver's text, which names the host, the port, the user or a file. The user sees the real reason in the app.
+ */
+export const PLUGIN_CONNECTION_FAILURES = {
+  password: 'Not connected: the connection needs a password. Connect it in the app.',
+  signIn: 'Not connected: the server refused the sign-in. The app shows why.',
+  secure: 'Not connected: the secure connection (TLS or SSH) to the server failed. The app shows why.',
+  lost: 'The connection to the server was lost. Try again.',
+  unreachable: 'Not connected: the server can’t be reached. The app shows why.',
+  other: 'Not connected: connecting failed. The app shows why.',
+} as const
+
+const SECURE_CODE = /^(ERR_TLS_|ERR_SSL_|CERT_|DEPTH_ZERO_SELF_SIGNED|SELF_SIGNED_CERT|UNABLE_TO_(GET|VERIFY)_)/
+const SECURE_MESSAGE =
+  /certificate (has expired|is not yet valid|verify failed|signature failure|chain)|self[- ]signed certificate|unable to (verify|get) (the first|local issuer|issuer) certificate|altnames|does not support (SSL|TLS)|SSL (is )?(not enabled|required|off)|wrong version number|SSL routines|host key/i
+
+/** core/ssh.ts's own failures (they name the SSH host and the known-hosts file). */
+const SSH_MESSAGE = /^The (SSH |jump host |trusted SSH )/
+
+/**
+ * The sentence for a failure to reach or sign in to the server, or undefined when `err` is something else (a
+ * database's own SQL error stays as it is: a query could ask the database for the same facts anyway).
+ */
+export function connectionFailure(err: unknown): string | undefined {
+  const e = (typeof err === 'string' ? { message: err } : err) as { code?: unknown; name?: unknown; message?: unknown } | null | undefined
+  if (!e || typeof e !== 'object') return undefined
+  const code = String(e.code ?? '')
+  const message = typeof e.message === 'string' ? e.message : ''
+  if (code === 'PASSWORD_REQUIRED') return PLUGIN_CONNECTION_FAILURES.password
+  if (e.name === 'ConnectionLostError') return PLUGIN_CONNECTION_FAILURES.lost
+  if (isPasswordProblem(e)) return PLUGIN_CONNECTION_FAILURES.signIn
+  if (e.name === 'HostKeyMismatchError' || SECURE_CODE.test(code) || SECURE_MESSAGE.test(message) || SSH_MESSAGE.test(message)) return PLUGIN_CONNECTION_FAILURES.secure
+  if (isUnreachableError(e)) return PLUGIN_CONNECTION_FAILURES.unreachable
+  return undefined
 }
 
 /** Query limits (views; tools have their own in sandbox.ts). */

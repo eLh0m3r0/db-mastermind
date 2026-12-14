@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { callSandboxTool, listSandboxTools, MAX_RUNNING_SANDBOXES, pluginTools, runningSandboxes, type AgentDatabase, type PluginManifest, type StatementOutcome, type ToolContext } from '../src/index.js'
+import { callSandboxTool, connectionFailure, ConnectionLostError, HostKeyMismatchError, listSandboxTools, MAX_RUNNING_SANDBOXES, PLUGIN_CONNECTION_FAILURES, pluginTools, ReadOnlyViolationError, runningSandboxes, type AgentDatabase, type PluginManifest, type StatementOutcome, type ToolContext } from '../src/index.js'
 
 const host = {
   query: async (sql: string, options: unknown) => ({ columns: [{ name: 'sql', type: 'text' }], rows: [[sql], [JSON.stringify(options)]], truncated: false, durationMs: 1 }),
@@ -164,6 +164,39 @@ describe('pluginTools', () => {
     expect(executed).toEqual([])
   })
 
+  it('a failure reaching a tool never names the host, user, port or a path', async () => {
+    const failures: unknown[] = [
+      Object.assign(new Error('connect ECONNREFUSED 10.1.2.3:5432'), { code: 'ECONNREFUSED', address: '10.1.2.3', port: 5432 }),
+      Object.assign(new Error('getaddrinfo ENOTFOUND db.internal'), { code: 'ENOTFOUND', hostname: 'db.internal' }),
+      Object.assign(new Error('password authentication failed for user "admin"'), { code: '28P01' }),
+      Object.assign(new Error("Hostname/IP does not match certificate's altnames: Host: db.internal. is not in the cert's altnames"), { code: 'ERR_TLS_CERT_ALTNAME_INVALID' }),
+      new Error('The SSH tunnel through bastion.internal:22 is not working: All configured authentication methods failed'),
+      new ConnectionLostError(),
+      Object.assign(new Error("ELOOP: too many symbolic links encountered, open '/Users/admin/secret/file.csv'"), { code: 'ELOOP', path: '/Users/admin/secret/file.csv' }),
+    ]
+    const leak = /10\.1\.2\.3|5432|db\.internal|admin|bastion|\/Users|secret/
+    const code = `dbm.tools.register({ name: 'x', description: 'x', run: async (i, ctx) => { const out = []; try { await ctx.db.query('select 1') } catch (e) { out.push(e.message) } try { await ctx.db.schema() } catch (e) { out.push(e.message) } return out.join(' | ') } })`
+    const { tools } = await pluginTools([{ manifest: manifest('a.err', 'err'), code }], { reserved: [] })
+    for (const failure of failures) {
+      let schemaCalls = 0
+      const db: AgentDatabase = {
+        ...fakeDb([]),
+        // (The first schema read is the tool's own `when`; the second is the plugin's.)
+        schema: async (id) => (schemaCalls++ ? Promise.reject(failure) : fakeDb([]).schema(id)),
+        read: async () => Promise.reject(failure),
+      }
+      const out = await tools[0]!.run({ db, connectionId: 'c', allowData: true }, {})
+      expect(out, String(failure)).not.toMatch(leak)
+      expect(out).toMatch(/^(Not connected|The connection to the server was lost|The query could not be run)[^|]+ \| (Not connected|The connection|The query could not be run)/)
+    }
+    const outcome: AgentDatabase = { ...fakeDb([]), read: async (_id, sql) => [{ sql, start: 0, end: 1, durationMs: 1, error: { message: 'Connection terminated: db.internal:5432 ECONNRESET', code: 'ECONNRESET' } }] }
+    expect(await tools[0]!.run({ db: outcome, connectionId: 'c', allowData: true }, {})).toMatch(/^Not connected: the server can’t be reached/)
+    const sqlError: AgentDatabase = { ...fakeDb([]), read: async (_id, sql) => [{ sql, start: 0, end: 1, durationMs: 1, error: { message: 'relation "certificates" does not exist', code: '42P01' } }] }
+    expect(await tools[0]!.run({ db: sqlError, connectionId: 'c', allowData: true }, {})).toMatch(/relation "certificates" does not exist/)
+    const refused: AgentDatabase = { ...fakeDb([]), read: async () => Promise.reject(new ReadOnlyViolationError('Refused: only reads.')) }
+    expect(await tools[0]!.run({ db: refused, connectionId: 'c', allowData: true }, {})).toMatch(/^Refused: only reads\./)
+  })
+
   it('caps statements per call', async () => {
     const executed: string[] = []
     const { tools } = await pluginTools([{ manifest: manifest('a.many', 'many'), code: `dbm.tools.register({ name: 'x', description: 'x', run: async (i, ctx) => { for (let n = 0; n < 50; n++) await ctx.db.query('select ' + n) } })` }], { reserved: [] })
@@ -278,5 +311,25 @@ describe('hostile tools', () => {
     stop.abort()
     expect(await running).toMatch(/Stopped/)
     expect(signals[1]!.aborted).toBe(true)
+  })
+})
+
+describe('connectionFailure', () => {
+  it('names the kind in a fixed sentence and leaves the database’s own errors alone', () => {
+    const F = PLUGIN_CONNECTION_FAILURES
+    expect(connectionFailure(Object.assign(new Error('x'), { code: 'PASSWORD_REQUIRED' }))).toBe(F.password)
+    expect(connectionFailure(Object.assign(new Error('password authentication failed for user "admin"'), { code: '28P01' }))).toBe(F.signIn)
+    expect(connectionFailure(new Error("Access denied for user 'admin'@'10.0.0.5' (using password: YES)"))).toBe(F.signIn)
+    expect(connectionFailure(Object.assign(new Error('self-signed certificate in certificate chain'), { code: 'SELF_SIGNED_CERT_IN_CHAIN' }))).toBe(F.secure)
+    expect(connectionFailure(new Error('The server does not support SSL connections'))).toBe(F.secure)
+    expect(connectionFailure(new HostKeyMismatchError('bastion:22', 'a', 'b'))).toBe(F.secure)
+    expect(connectionFailure(new Error('The jump host j.internal could not reach db.internal:22: refused'))).toBe(F.secure)
+    expect(connectionFailure(new ConnectionLostError())).toBe(F.lost)
+    expect(connectionFailure(Object.assign(new Error('connect ETIMEDOUT 10.1.2.3:5432'), { code: 'ETIMEDOUT' }))).toBe(F.unreachable)
+    expect(connectionFailure('getaddrinfo ENOTFOUND db.internal')).toBe(F.unreachable)
+    for (const sqlError of ['relation "certificates" does not exist', 'column "ssh_key" does not exist', 'division by zero', 'permission denied for table host_keys_audit']) {
+      expect(connectionFailure({ message: sqlError, code: '42P01' }), sqlError).toBeUndefined()
+    }
+    expect(connectionFailure(undefined)).toBeUndefined()
   })
 })

@@ -281,11 +281,11 @@ that answers returns a promise; a failure is a `DbmError` with `code` and `messa
 | `REFUSED` | The read-only guard said no (a write, two statements, a function that writes). |
 | `SQL` | The database's own error. |
 | `TIMEOUT` / `CANCELLED` | The deadline passed, or your `signal` aborted. |
-| `DISCONNECTED` | Not connected, and the call didn't connect (see `db.query`). |
+| `DISCONNECTED` | Not connected, and the call didn't connect (see `db.query`). The message says what kind of failure it was (can't be reached, sign-in refused, TLS…) but never the host, user or port: the user sees the details in the app. |
 | `PERMISSION` | Not allowed here (a permission the plugin lacks, a gesture from a tab in the background, AI off). |
 | `LIMIT` | Over a limit (rows, sizes, rates; see [Limits](#limits)). |
 | `INVALID` | A bad argument. |
-| `UNKNOWN` | Anything else. |
+| `UNKNOWN` | Anything else (a fixed message; the details are in the app's log). |
 
 ### dbm.ready
 

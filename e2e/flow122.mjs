@@ -109,9 +109,12 @@ async function installFolder(path, name) {
 }
 
 let frame
+let gone
 try {
   await win.waitForTimeout(800)
   await api('saveConnection', { id: '', name: 'Shop', driver: 'postgres', host: '127.0.0.1', port: 54329, user: 'postgres', password: 'mastermind', database: 'mastermind', knowledgeBasePath: kb })
+  // (Its server "goes away" near the end.)
+  gone = await api('saveConnection', { id: '', name: 'Gone', driver: 'postgres', host: '127.0.0.1', port: 54329, user: 'postgres', password: 'mastermind', database: 'mastermind' })
   await win.reload()
   await win.waitForTimeout(1200)
   await installFolder(hostileFolder, 'Hostile test plugin')
@@ -515,6 +518,30 @@ try {
   }
   await mcp.close()
   check('the database is still unchanged after the tools', (await customers()) === before && Number(await scalar('SELECT last_value AS v FROM shop.customers_id_seq')) < 999999)
+
+  // ---- a connection whose server is gone: the plugin is told so, never where it was ----
+  await win.getByRole('button', { name: 'Home (all connections)' }).click()
+  await win.locator('[data-connection="Gone"]').click()
+  await win.waitForTimeout(2500)
+  await picker().click()
+  await win.locator('[role="menu"]').getByText('Hostile', { exact: true }).click()
+  let goneFrame
+  for (let i = 0; i < 60 && !goneFrame; i++) {
+    for (const f of win.frames().filter((x) => x.url().startsWith('dbm-plugin://test.hostile/'))) {
+      if ((await f.locator('#status').innerText().catch(() => '')) === 'ready on Gone') goneFrame = f
+    }
+    if (!goneFrame) await win.waitForTimeout(250)
+  }
+  check('the hostile view opened on a second connection', !!goneFrame)
+  if (goneFrame) {
+    // The server "goes away": the connection now names a host that doesn't resolve, a user and a closed port.
+    await api('saveConnection', { ...gone, host: 'secret-host.invalid', port: 1, user: 'secret-user', password: 'secret-password' })
+    await win.waitForTimeout(1500)
+    const answers = await goneFrame.evaluate(async () => [await window.raw({ method: 'db.query', args: { sql: 'SELECT 1' } }), await window.raw({ method: 'db.schema', args: { refresh: true } })])
+    const text = JSON.stringify(answers)
+    check('a gone server: db.query and db.schema are DISCONNECTED', answers.every((a) => a.error?.code === 'DISCONNECTED'), text)
+    check('a gone server: the answers never name the host, user, password or port', !/secret|invalid|:1\b|ENOTFOUND|getaddrinfo/.test(text), text)
+  }
 
   // ---- what Electron reported for requests the frames made (R2) ----
   const fromFrames = requestLog.filter((r) => r.url.includes(`127.0.0.1:${port}`) || r.url.startsWith('dbm-plugin://example.hello'))

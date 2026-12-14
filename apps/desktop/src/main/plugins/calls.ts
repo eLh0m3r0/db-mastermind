@@ -2,15 +2,16 @@ import { randomBytes } from 'node:crypto'
 import { constants } from 'node:fs'
 import { open, rm, type FileHandle } from 'node:fs/promises'
 import {
-  ConnectionLostError,
-  isUnreachableError,
+  connectionFailure,
   localizedManifest,
   matchWhen,
   PLUGIN_QUERY_LIMITS,
   PluginCallError,
+  PLUGIN_CONNECTION_FAILURES,
   pluginConnectionInfo,
   pluginResult,
   pluginSchema,
+  QueryCancelledError,
   ReadOnlyViolationError,
   sharedGet,
   sharedKeys,
@@ -295,7 +296,8 @@ export class PluginCalls {
           // Disk full, the file's folder gone…: the file is closed, what was written stays.
           tab.files.delete(w.handle)
           await f.handle.close().catch(() => undefined)
-          throw new PluginCallError('UNKNOWN', `The file could not be written, so it was closed: ${(err as Error).message.slice(0, 300)}`)
+          logFailure('file.write', err)
+          throw new PluginCallError('UNKNOWN', 'The file could not be written, so it was closed.')
         }
         f.size += bytes.length
         return { ok: true }
@@ -304,7 +306,12 @@ export class PluginCalls {
         const h = (a as PluginArgs<'file.close'>).handle
         const f = this.file(tab, h)
         tab.files.delete(h)
-        await f.handle.close()
+        try {
+          await f.handle.close()
+        } catch (err) {
+          logFailure('file.close', err)
+          throw new PluginCallError('UNKNOWN', 'The file could not be closed: what was written may be incomplete.')
+        }
         return { ok: true }
       }
       case 'file.abort': {
@@ -312,7 +319,12 @@ export class PluginCalls {
         const f = this.file(tab, h)
         tab.files.delete(h)
         await f.handle.close().catch(() => undefined)
-        await rm(f.path, { force: true })
+        try {
+          await rm(f.path, { force: true })
+        } catch (err) {
+          logFailure('file.abort', err)
+          throw new PluginCallError('UNKNOWN', 'The file could not be removed.')
+        }
         return { ok: true }
       }
       case 'ui.askAssistant': {
@@ -330,15 +342,22 @@ export class PluginCalls {
         return { ok: true, instruction: { kind: 'state', value: tab.state } }
     }
     const [, scope, op] = method.split('.') as [string, 'local' | 'plugin' | 'shared', 'get' | 'set' | 'remove' | 'keys']
-    if (scope === 'shared') return { ok: true, value: await this.shared(tab, op, a as never) }
-    const where: LocalScope = scope === 'plugin' ? { plugin: true } : { connectionId: tab.connectionId }
-    const store = this.store(tab.pluginId)
-    const k = a as { key: string; json: string }
-    if (op === 'get') return { ok: true, value: await store.get(where, k.key) }
-    if (op === 'keys') return { ok: true, value: await store.keys(where) }
-    if (op === 'set') await store.set(where, k.key, k.json)
-    else await store.remove(where, k.key)
-    return { ok: true }
+    try {
+      if (scope === 'shared') return { ok: true, value: await this.shared(tab, op, a as never) }
+      const where: LocalScope = scope === 'plugin' ? { plugin: true } : { connectionId: tab.connectionId }
+      const store = this.store(tab.pluginId)
+      const k = a as { key: string; json: string }
+      if (op === 'get') return { ok: true, value: await store.get(where, k.key) }
+      if (op === 'keys') return { ok: true, value: await store.keys(where) }
+      if (op === 'set') await store.set(where, k.key, k.json)
+      else await store.remove(where, k.key)
+      return { ok: true }
+    } catch (err) {
+      if (err instanceof PluginCallError) throw err
+      // (The folder's path is in a file system error: the plugin gets a sentence.)
+      logFailure(method, err)
+      throw new PluginCallError('UNKNOWN', op === 'get' || op === 'keys' ? 'The storage could not be read.' : 'The storage could not be written.')
+    }
   }
 
   /**
@@ -352,8 +371,7 @@ export class PluginCalls {
     try {
       await this.host.ensureConnected(tab.connectionId)
     } catch (err) {
-      if ((err as { code?: string }).code === 'PASSWORD_REQUIRED') throw new PluginCallError('DISCONNECTED', 'Not connected: the connection needs a password. Connect it in the app.')
-      throw new PluginCallError('DISCONNECTED', `Not connected: ${(err as Error).message}`)
+      throw new PluginCallError('DISCONNECTED', connectionFailure(err) ?? PLUGIN_CONNECTION_FAILURES.other)
     }
   }
 
@@ -387,7 +405,8 @@ export class PluginCalls {
         if (deadline.aborted) throw new PluginCallError('TIMEOUT', `Stopped after ${Math.round(q.timeoutMs / 1000)} s.`)
         if (signal.aborted || failed.error.code === 'CANCELLED') throw new PluginCallError('CANCELLED', 'Cancelled.')
         if (/^Stopped after \d+ s/.test(failed.error.message)) throw new PluginCallError('TIMEOUT', failed.error.message)
-        if (isUnreachableError(failed.error)) throw new PluginCallError('DISCONNECTED', failed.error.message)
+        const lost = connectionFailure(failed.error)
+        if (lost) throw new PluginCallError('DISCONNECTED', lost)
         throw new PluginCallError('SQL', failed.error.message, failed.error.position)
       }
       const result = outcomes[0]?.results?.find((r) => r.fields.length) ?? outcomes[0]?.results?.[0]
@@ -422,7 +441,13 @@ export class PluginCalls {
     }
     if (!path) return null
     if (!this.tabs.has(tab.tabId)) return null
-    const handle = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0), 0o644)
+    let handle: FileHandle
+    try {
+      handle = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0), 0o644)
+    } catch (err) {
+      logFailure('ui.createFile', err)
+      throw new PluginCallError('UNKNOWN', 'The file could not be opened for writing.')
+    }
     const id = randomBytes(12).toString('base64url')
     tab.files.set(id, { handle, path, size: 0 })
     return id
@@ -451,12 +476,24 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   })
 }
 
-/** Every failure as `{ code, message }`; the message of something unexpected is kept short. */
+/**
+ * Every failure as `{ code, message }`. Only the app's own sentences and the database's SQL errors reach a plugin: a
+ * connection failure becomes a fixed sentence, anything unexpected one line (a driver's or the system's text names
+ * hosts, users, ports and paths, which a plugin never learns). The real error goes to the log.
+ */
 export function toPluginError(err: unknown): { code: PluginErrorCode; message: string; position?: number } {
   if (err instanceof PluginCallError) return { code: err.code, message: err.message, ...(err.position !== undefined ? { position: err.position } : {}) }
   if (err instanceof ReadOnlyViolationError) return { code: 'REFUSED', message: err.message }
-  if (err instanceof ConnectionLostError || isUnreachableError(err)) return { code: 'DISCONNECTED', message: (err as Error).message }
-  if ((err as { code?: string })?.code === 'PERMISSION') return { code: 'PERMISSION', message: (err as Error).message }
-  const message = err instanceof Error ? err.message : String(err)
-  return { code: 'UNKNOWN', message: message.slice(0, 2000) }
+  if (err instanceof QueryCancelledError) return { code: 'CANCELLED', message: 'Cancelled.' }
+  const failure = connectionFailure(err)
+  if (failure) return { code: 'DISCONNECTED', message: failure }
+  if (err instanceof Error && (err as { code?: unknown }).code === 'PERMISSION') return { code: 'PERMISSION', message: err.message }
+  logFailure('call', err)
+  return { code: 'UNKNOWN', message: PLUGIN_UNEXPECTED }
+}
+
+export const PLUGIN_UNEXPECTED = 'Something went wrong in the app (not in the plugin); the app’s log has the details.'
+
+function logFailure(what: string, err: unknown) {
+  console.warn(`[dbm] plugin ${what} failed:`, err)
 }

@@ -303,6 +303,12 @@ Rules main enforces:
   request timeout) still applies first.
 - **Errors** are `{ code, message, position? }` with `code` one of `CANCELLED`, `TIMEOUT`, `REFUSED` (the guard),
   `SQL` (the database's own error), `DISCONNECTED`, `PERMISSION`, `LIMIT`, `INVALID` (a bad argument), `UNKNOWN`.
+  Only the app's own sentences and the database's own SQL errors reach a plugin as written. A failure to reach or
+  sign in to the server is one fixed sentence by kind (`connectionFailure` in core/plugins/api.ts: needs a password,
+  refused the sign-in, TLS or SSH, the connection was lost, can't be reached, connecting failed), never the driver's
+  text, which names the host, port, user or a file; a file or storage failure is a sentence too, and anything
+  unexpected is `UNKNOWN` with one fixed line (the real error goes to the app's log). The same holds for the errors
+  an AI tool's `ctx.db` calls throw. The user sees the real reason in the app.
 - **schema**: the cached snapshot, trimmed to `{ tables: [{ schema, name, kind: 'table' | 'view', comment?,
   rowEstimate?, columns: [{ name, type, nullable, primaryKey, comment? }], indexes: [{ name, columns, unique }],
   foreignKeys: [{ columns, references: { schema?, table, columns } }] }] }`.
@@ -426,7 +432,7 @@ dbm.tools.register({
   caller's limit still wins and a longer one doesn't.
 - **E2E** (`e2e/flow121.mjs`: the examples end to end — install from a file, the view appears only on a matching
   connection, queries, storage, the tab's state after a reload, open as query, a file written through a stubbed
-  dialog, Cancel of a slow read (gone from `pg_stat_activity`), theme switch, removal; `e2e/flow122.mjs`: a hostile plugin (`e2e/plugins/hostile/`), 133 named checks —
+  dialog, Cancel of a slow read (gone from `pg_stat_activity`), theme switch, removal; `e2e/flow122.mjs`: a hostile plugin (`e2e/plugins/hostile/`), 136 named checks —
   every way out of the frame (fetch, XHR, WebSocket, EventSource, sendBeacon, img/script/link of every `rel`, CSS
   `url()`/`@import`/`@font-face`, media, iframe/object/embed, `<a ping>`, forms with and without a target,
   `location`, meta refresh, `window.open`, `top`/`parent.location`, `pushState`, workers, a service worker,
@@ -436,7 +442,8 @@ dbm.tools.register({
   `db.query` (DELETE, setval, two statements, COPY TO PROGRAM, pg_read_file, SET then pg_sleep, DO, CREATE TEMP
   TABLE, LISTEN/NOTIFY, pg_terminate_backend, large objects, dblink), 1,000 queries at once, the in-front rules
   from a background tab, toasts, and leaving the page, and its AI tools writing (DELETE, setval, two statements, COPY TO
-  PROGRAM, pg_sleep) through the `--mcp` child an agent starts; a local HTTP server and a UDP socket count everything and
+  PROGRAM, pg_sleep) through the `--mcp` child an agent starts, and a connection whose server is gone (`DISCONNECTED`
+  without its host, user or port); a local HTTP server and a UDP socket count everything and
   must see nothing, and the database must be unchanged); `e2e/flow123.mjs`: the TypeScript example built, offered by
   a team folder (notice once, nothing installed before the click), installed and opened on Flyway- and EF Core-shaped
   tables in PostgreSQL, the frame has the focus when its tab is in front, Tab moves into the page, ⌘K from inside

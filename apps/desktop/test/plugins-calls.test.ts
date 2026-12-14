@@ -1,11 +1,11 @@
-import { mkdtempSync, readFileSync, existsSync, readdirSync } from 'node:fs'
+import { mkdtempSync, readFileSync, existsSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { open as openFile } from 'node:fs/promises'
 import { describe, expect, it, vi } from 'vitest'
-import { checkPluginManifest, KnowledgeBase, PLUGIN_ERROR_CODES, ReadOnlyViolationError, type ConnectionConfig, type PluginManifest, type RunScriptOptions, type StatementOutcome } from '@dbmastermind/core'
+import { checkPluginManifest, ConnectionLostError, KnowledgeBase, PLUGIN_ERROR_CODES, ReadOnlyViolationError, type ConnectionConfig, type PluginManifest, type RunScriptOptions, type StatementOutcome } from '@dbmastermind/core'
 import { PLUGIN_METHODS, readCall, jsonData, suggestedFileName } from '../src/main/plugins/call-table'
-import { PLUGIN_TAB_LIMITS, PluginCalls, type PluginCallHost } from '../src/main/plugins/calls'
+import { PLUGIN_TAB_LIMITS, PLUGIN_UNEXPECTED, PluginCalls, type PluginCallHost } from '../src/main/plugins/calls'
 import { LocalStore } from '../src/main/plugins/local-store'
 import { ConnectionQueue } from '../src/main/plugins/queue'
 import { API_METHODS } from '../src/shared/api'
@@ -587,10 +587,73 @@ describe('plugin tabs and calls', () => {
     const spy = vi.spyOn(proto, 'appendFile').mockRejectedValueOnce(Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }))
     try {
       const b = (await calls.call(1, 't1', 'ui.createFile', { suggestedName: 'b.csv' })) as { value: string }
-      expect(await calls.call(1, 't1', 'file.write', { handle: b.value, text: 'x' })).toMatchObject({ ok: false, error: { code: 'UNKNOWN', message: expect.stringMatching(/could not be written, so it was closed: ENOSPC/) } })
+      expect(await calls.call(1, 't1', 'file.write', { handle: b.value, text: 'x' })).toMatchObject({ ok: false, error: { code: 'UNKNOWN', message: 'The file could not be written, so it was closed.' } })
       expect(await calls.call(1, 't1', 'file.write', { handle: b.value, text: 'x' })).toMatchObject({ ok: false, error: { code: 'INVALID' } })
     } finally {
       spy.mockRestore()
+    }
+  })
+
+  it('errors never carry the host, user, port or a path: fixed sentences by kind, SQL errors as they are', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const leak = /10\.1\.2\.3|5432|db\.internal|admin|bastion|\/Users|secret|dbm-plugin-calls-/
+    try {
+      const connectFailures: [unknown, RegExp][] = [
+        [Object.assign(new Error('connect ECONNREFUSED 10.1.2.3:5432'), { code: 'ECONNREFUSED' }), /can’t be reached/],
+        [Object.assign(new Error('getaddrinfo ENOTFOUND db.internal'), { code: 'ENOTFOUND' }), /can’t be reached/],
+        [Object.assign(new Error('password authentication failed for user "admin"'), { code: '28P01' }), /refused the sign-in/],
+        [Object.assign(new Error('password authentication failed for user "admin"'), { code: 'PASSWORD_REQUIRED' }), /needs a password/],
+        [Object.assign(new Error("Hostname/IP does not match certificate's altnames: Host: db.internal."), { code: 'ERR_TLS_CERT_ALTNAME_INVALID' }), /TLS or SSH/],
+        [new Error('The SSH tunnel through bastion.internal:22 is not working: timed out'), /TLS or SSH/],
+        [new Error("database \"secret\" does not exist (db.internal as admin)"), /connecting failed/],
+      ]
+      for (const [failure, expected] of connectFailures) {
+        const calls = new PluginCalls(fakeHost({ isOpen: () => false, ensureConnected: async () => Promise.reject(failure) }).host)
+        await opened(calls)
+        for (const method of ['db.query', 'db.schema']) {
+          const answer = await calls.call(1, 't1', method, method === 'db.query' ? { sql: 'SELECT 1' } : {})
+          expect(answer, String(failure)).toMatchObject({ ok: false, error: { code: 'DISCONNECTED', message: expect.stringMatching(expected) } })
+          expect(JSON.stringify(answer)).not.toMatch(leak)
+        }
+      }
+      const thrown: [unknown, string][] = [
+        [new ConnectionLostError(), 'DISCONNECTED'],
+        [Object.assign(new Error('read ECONNRESET 10.1.2.3:5432'), { code: 'ECONNRESET' }), 'DISCONNECTED'],
+        [Object.assign(new Error("ELOOP: too many symbolic links encountered, open '/Users/admin/secret/file.csv'"), { code: 'ELOOP' }), 'UNKNOWN'],
+      ]
+      for (const [failure, code] of thrown) {
+        const calls = new PluginCalls(fakeHost({ runScript: async () => Promise.reject(failure) }).host)
+        await opened(calls)
+        const answer = await calls.call(1, 't1', 'db.query', { sql: 'SELECT 1' })
+        expect(answer).toMatchObject({ ok: false, error: { code } })
+        expect(JSON.stringify(answer)).not.toMatch(leak)
+      }
+      const outcome = new PluginCalls(fakeHost({ runScript: async (_id, sql) => [{ sql, start: 0, end: 1, durationMs: 1, error: { message: 'Connection terminated: db.internal:5432', code: 'ECONNRESET' } }] }).host)
+      await opened(outcome)
+      const lost = await outcome.call(1, 't1', 'db.query', { sql: 'SELECT 1' })
+      expect(lost).toMatchObject({ ok: false, error: { code: 'DISCONNECTED' } })
+      expect(JSON.stringify(lost)).not.toMatch(leak)
+      // (A query can ask the database for its user; its own errors stay as they are.)
+      const sql = new PluginCalls(fakeHost({ runScript: async (_id, text) => [{ sql: text, start: 0, end: 1, durationMs: 1, error: { message: 'permission denied for table admin_audit', code: '42501' } }] }).host)
+      await opened(sql)
+      expect(await sql.call(1, 't1', 'db.query', { sql: 'SELECT 1' })).toEqual({ ok: false, error: { code: 'SQL', message: 'permission denied for table admin_audit' } })
+
+      // The save dialog chose a link (O_NOFOLLOW refuses it): the path stays in main.
+      const dir = mkdtempSync(join(tmpdir(), 'dbm-plugin-calls-secret-'))
+      symlinkSync(join(dir, 'elsewhere.csv'), join(dir, 'link.csv'))
+      const files = fakeHost({ saveDialog: async () => join(dir, 'link.csv') })
+      const fileCalls = new PluginCalls(files.host)
+      await opened(fileCalls)
+      const created = await fileCalls.call(1, 't1', 'ui.createFile', { suggestedName: 'link.csv' })
+      expect(created).toEqual({ ok: false, error: { code: 'UNKNOWN', message: 'The file could not be opened for writing.' } })
+      // The plugin's data folder can't be made (a file is in the way): no path either.
+      writeFileSync(join(files.data, 'plugin-data'), 'x')
+      const stored = await fileCalls.call(1, 't1', 'storage.plugin.set', { key: 'a', value: 1 })
+      expect(stored).toEqual({ ok: false, error: { code: 'UNKNOWN', message: 'The storage could not be written.' } })
+      expect(JSON.stringify(await fileCalls.call(1, 't1', 'storage.plugin.get', { key: 'a' }))).not.toMatch(leak)
+      expect(PLUGIN_UNEXPECTED).not.toMatch(leak)
+    } finally {
+      warn.mockRestore()
     }
   })
 })

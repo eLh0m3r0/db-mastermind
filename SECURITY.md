@@ -102,7 +102,8 @@ tests that show it:
 - **It only reads, and only the connection it is opened on.** Its queries and its AI tools' queries go through the
   read-only guard above, one statement at a time, with the statement stopped on the server at its deadline. No API
   member takes a connection, and the plugin learns the connection's name and database, never its host, user or
-  password. Tested on PostgreSQL: from a view, a `DELETE`, `setval`, two statements, `COPY … TO PROGRAM`,
+  password from the app: errors about connecting say what kind of failure it was, not where (a query can still
+  ask the database itself, as any query can, e.g. `current_user`). Tested on PostgreSQL: from a view, a `DELETE`, `setval`, two statements, `COPY … TO PROGRAM`,
   `pg_read_file`, `SET statement_timeout = 0` then `pg_sleep`, `DO`, `CREATE TEMP TABLE`, `LISTEN`/`NOTIFY`,
   `pg_terminate_backend`, large objects and `dblink` are refused by the guard or fail in the database, and the
   database is unchanged afterwards; from an AI tool, also through the `--mcp` child an agent starts, a `DELETE`,
