@@ -65,6 +65,9 @@ export interface DbmFile {
 export type DbmErrorCode = 'CANCELLED' | 'TIMEOUT' | 'REFUSED' | 'SQL' | 'DISCONNECTED' | 'PERMISSION' | 'LIMIT' | 'INVALID' | 'UNKNOWN'
 
 export declare class DbmError extends Error {
+  /** A plugin's own error: code UNKNOWN. */
+  constructor(message: string)
+  constructor(error: { code: DbmErrorCode; message: string; position?: number })
   code: DbmErrorCode
   position?: number
 }

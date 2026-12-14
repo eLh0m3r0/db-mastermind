@@ -100,6 +100,13 @@ const summary = (f) => f.locator('#summary').innerText()
 const picker = () => win.locator('button:has(svg.lucide-chevron-down)').filter({ has: win.locator('.font-semibold') }).first()
 const tabs = () => win.locator('[data-tab-id]')
 const activeTag = () => win.evaluate(() => document.activeElement?.tagName ?? null)
+// The page's focused element is the frame of the selected plugin tab itself (found by the name the page gives it).
+const focusOnSelectedFrame = () =>
+  win.evaluate(() => {
+    const id = document.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute('data-tab-id')
+    const iframe = id ? document.querySelector(`iframe[name="dbm-plugin-tab:${CSS.escape(id)}"]`) : null
+    return !!iframe && document.activeElement === iframe
+  })
 
 try {
   await win.waitForTimeout(800)
@@ -115,6 +122,16 @@ try {
   check('a notice says the team offers the plugin', (await notice().count()) > 0)
   check('nothing was installed by the offer', (await api('listPlugins')).plugins.length === 0)
   await win.getByRole('button', { name: 'Show', exact: true }).first().click()
+  check('Show opens Settings → Plugins with the offer', await win.locator('[data-team-plugin="migration-history.dbmplugin"]').waitFor({ timeout: 5000 }).then(() => true, () => false))
+  await win.keyboard.press('Escape')
+  // Remembered by the package's hash: after a reload the offer, still not installed, is listed but not announced again.
+  await win.reload()
+  await win.waitForTimeout(2500)
+  const listed = await api('listPlugins')
+  check('after a reload: the offer is still listed and not installed', listed.plugins.length === 0 && (listed.team?.offers ?? []).some((o) => o.file === 'migration-history.dbmplugin' && o.change === 'new'), JSON.stringify(listed.team?.offers?.map((o) => [o.file, o.change])))
+  check('…and not announced again', (await notice().count()) === 0)
+  await win.keyboard.press('ControlOrMeta+,')
+  await win.getByRole('button', { name: 'Plugins', exact: true }).click()
   const offer = win.locator('[data-team-plugin="migration-history.dbmplugin"]')
   await offer.waitFor({ timeout: 5000 })
   check('Settings → Plugins lists it under From your team', (await win.getByText('From your team', { exact: true }).count()) === 1)
@@ -132,7 +149,7 @@ try {
   await win.keyboard.press('Escape')
   await win.reload()
   await win.waitForTimeout(2500)
-  check('the notice comes once per package', (await notice().count()) === 0)
+  check('no notice after installing either', (await notice().count()) === 0)
 
   // ---- the view on both tables ----
   await win.locator('[data-connection="Shop"]').click()
@@ -155,16 +172,16 @@ try {
   await win.screenshot({ path: `${out}/flow123-view.png` })
 
   // ---- the keyboard: the frame has the focus, Tab moves inside it, ⌘K opens the palette and Escape comes back ----
-  check('the plugin tab’s frame has the focus', (await activeTag()) === 'IFRAME', await activeTag())
+  check('the selected plugin tab’s frame has the focus', await focusOnSelectedFrame(), await activeTag())
   await win.keyboard.press('Tab')
-  check('Tab moves into the plugin’s page', (await frame.evaluate(() => document.activeElement?.tagName)) === 'BUTTON', await frame.evaluate(() => document.activeElement?.outerHTML?.slice(0, 80)))
+  check('Tab moves into the plugin’s page', (await focusOnSelectedFrame()) && (await frame.evaluate(() => document.activeElement?.tagName)) === 'BUTTON', await frame.evaluate(() => document.activeElement?.outerHTML?.slice(0, 80)))
   await win.keyboard.press('ControlOrMeta+k')
   const palette = win.getByPlaceholder('Type a command or table name…')
   await palette.waitFor({ timeout: 3000 }).catch(() => undefined)
   check('⌘K from inside the frame opens the palette', (await palette.count()) === 1)
   await win.keyboard.press('Escape')
   await win.waitForTimeout(300)
-  check('closing the palette gives the focus back to the frame', (await activeTag()) === 'IFRAME', await activeTag())
+  check('closing the palette gives the focus back to the selected tab’s frame', await focusOnSelectedFrame(), await activeTag())
 
   // ---- askAssistant fills the assistant's input; nothing is sent ----
   await frame.locator('#ask').click()

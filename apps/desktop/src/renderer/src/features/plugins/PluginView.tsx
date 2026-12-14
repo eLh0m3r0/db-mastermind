@@ -131,7 +131,7 @@ export function PluginView({ tab, visible, focused }: { tab: PluginTab; visible:
         ws.open({ kind: 'table', connectionId: current.connectionId, table: { schema: instruction.schema, name: instruction.name }, title: instruction.name })
         break
       case 'openView':
-        openPluginView(current.connectionId, { pluginId: current.pluginId, viewId: instruction.viewId, title: instruction.title, payload: instruction.payload }, { beside: instruction.beside })
+        openPluginView(current.connectionId, { pluginId: current.pluginId, viewId: instruction.viewId, title: instruction.title, payload: instruction.payload }, { beside: instruction.beside, from: current.id })
         break
       case 'askAssistant':
         ws.activate(current.id)

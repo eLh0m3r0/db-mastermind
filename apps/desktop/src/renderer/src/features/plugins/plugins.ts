@@ -97,14 +97,17 @@ export function tableEntries(connectionId: string, table: TableInfo | undefined,
   return out
 }
 
-/** Opens (or shows again) a plugin's view on a connection. */
-export function openPluginView(connectionId: string, entry: { pluginId: string; viewId: string; title: string; target?: PluginTarget; payload?: unknown }, options: { beside?: boolean } = {}): string {
+/**
+ * Opens (or, from a menu, shows again) a plugin's view on a connection. `from`: the plugin tab that asked
+ * (`dbm.ui.openView`), which always gets a new tab with the title it gave, beside itself when it asked so.
+ */
+export function openPluginView(connectionId: string, entry: { pluginId: string; viewId: string; title: string; target?: PluginTarget; payload?: unknown }, options: { beside?: boolean; from?: string } = {}): string {
   const ws = useWorkspace.getState()
   const id = ws.open(
     { kind: 'plugin', connectionId, title: entry.title, pluginId: entry.pluginId, viewId: entry.viewId, ...(entry.target ? { target: entry.target } : {}), ...(entry.payload !== undefined ? { payload: entry.payload } : {}) },
-    { reuse: entry.payload === undefined && !entry.target?.row },
+    { reuse: !options.from && entry.payload === undefined && !entry.target?.row },
   )
-  if (options.beside) ws.splitRight(id)
+  if (options.beside) ws.splitRight(id, options.from)
   return id
 }
 

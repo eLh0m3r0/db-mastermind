@@ -274,7 +274,10 @@ dbm.tools.register({
 
 `import dbm from '/@dbm/sdk.js'` in a module script (it is also `window.dbm`). Types: `/@dbm/dbm.d.ts`, or the copy
 in [examples/plugins/migration-history/types](../examples/plugins/migration-history/types/dbm.d.ts). Every method
-that answers returns a promise; a failure is a `DbmError` with `code` and `message`.
+that answers returns a promise; a failure is a `DbmError` with `code` and `message`. Your own code may throw one too
+(`import dbm, { DbmError } from '/@dbm/sdk.js'`): `new DbmError('No history table')` has the code `UNKNOWN`, `new DbmError({ code: 'INVALID', message })` the code given.
+A value the app can't receive (a function, a DOM node, a class instance with methods) fails that call alone with
+`INVALID`: send plain data.
 
 | Code | Meaning |
 |---|---|
@@ -349,7 +352,7 @@ dbm.ui.setTitle('Flyway: flyway_schema_history')          // the tab's title (at
 dbm.ui.toast('Copied 12 emails', { kind: 'success' })     // 'info' | 'success' | 'error'
 await dbm.ui.openQuery({ sql: 'SELECT * FROM shop.orders', title: 'Orders' })  // a query tab; nothing runs
 await dbm.ui.openTable({ schema: 'shop', name: 'orders' }) // the app's own table tab
-await dbm.ui.openView('history', { payload: { version: '3' }, beside: true })    // another view of this plugin
+await dbm.ui.openView('history', { payload: { version: '3' }, beside: true })    // another view of this plugin, always in a new tab
 await dbm.ui.copyText('alice@example.com')
 await dbm.ui.askAssistant('Which migrations failed last week?')  // fills the assistant's input; the user sends it
 ```

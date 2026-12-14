@@ -167,6 +167,43 @@ try {
   await win.waitForTimeout(400)
   check('copyText', (await app.evaluate(() => globalThis.__copied)) === 'alice@example.com')
 
+  // A value the port can't carry fails that call alone (INVALID), and the next call works.
+  const unsendable = await frame.evaluate(async () => {
+    const code = await window.dbm.storage.local.set('fn', { run: () => 1 }).then(() => 'ok', (e) => e.code)
+    const next = await window.dbm.storage.local.get('note').then(() => 'ok', (e) => e.code)
+    return { code, next }
+  })
+  check('a function in a value is INVALID, the next call works', unsendable.code === 'INVALID' && unsendable.next === 'ok', JSON.stringify(unsendable))
+
+  // dbm.ui.openView: a new tab every time (never the asking one), with its own state; beside the asking one on request.
+  const tabIds = () => win.locator('[data-tab-id]').evaluateAll((els) => els.map((e) => e.getAttribute('data-tab-id')))
+  const nameOf = (id) => `dbm-plugin-tab:${id}`
+  const idsBefore = await tabIds()
+  const a = frame.name().slice(nameOf('').length)
+  await frame.evaluate(() => window.dbm.ui.openView('customers'))
+  await win.waitForTimeout(1500)
+  const afterOne = await tabIds()
+  const b = afterOne.find((id) => !idsBefore.includes(id))
+  const frameB = b && (await frameWhere(async (f) => f.name() === nameOf(b) && (await statusIs(/VIP customers in/)(f))))
+  if (frameB) await frameB.evaluate(() => window.dbm.ui.openView('customers', { beside: true }))
+  await win.waitForTimeout(1500)
+  const c = (await tabIds()).find((id) => !afterOne.includes(id))
+  const frameC = c && (await frameWhere(async (f) => f.name() === nameOf(c) && (await statusIs(/VIP customers in/)(f))))
+  check('openView of the same view without a payload: a new tab each time', !!(a && b && c) && new Set([a, b, c]).size === 3, JSON.stringify({ a, b, c }))
+  check('…each with its own state', !!frameB && (await text(frameB, '#clicks')) === '0' && (await text(frame, '#clicks')) === '2')
+  const boxB = frameB && (await (await frameB.frameElement()).boundingBox())
+  const boxC = frameC && (await (await frameC.frameElement()).boundingBox())
+  check('…beside the asking tab when asked: both shown, the new one on the right', !!(boxB && boxC) && boxC.x > boxB.x, JSON.stringify({ boxB, boxC }))
+  for (const id of [c, b]) {
+    if (!id) continue
+    const tab = win.locator(`[data-tab-id="${id}"]`)
+    await tab.hover()
+    await tab.getByRole('button', { name: 'Close tab' }).click()
+    await win.waitForTimeout(300)
+  }
+  await win.locator(`[data-tab-id="${a}"]`).click()
+  await win.waitForTimeout(500)
+
   // Theme: the frame follows the app.
   const before = await text(frame, '#theme')
   await frame.locator('#note').focus()

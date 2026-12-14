@@ -212,8 +212,8 @@ interface WorkspaceState {
   tabs: Tab[]
   activeTabId?: string
   split?: SplitView
-  /** Shows `id` in a second pane next to the current tab. */
-  splitRight(id: string): void
+  /** Shows `id` in a second pane next to the current tab (or next to `left`). */
+  splitRight(id: string, left?: string): void
   unsplit(): void
   closed: Tab[]
   restored: boolean
@@ -463,10 +463,10 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     activate(id) {
       commit(get().tabs, id)
     },
-    splitRight(id) {
+    splitRight(id, asked) {
       const { tabs, activeTabId } = get()
       // Splitting the current tab keeps another one on the left.
-      const left = activeTabId && activeTabId !== id ? activeTabId : tabs.find((t) => t.id !== id)?.id
+      const left = asked && asked !== id && tabs.some((t) => t.id === asked) ? asked : activeTabId && activeTabId !== id ? activeTabId : tabs.find((t) => t.id !== id)?.id
       if (!left) return
       set({ split: { left, right: id }, activeTabId: id })
       persist(tabs, id)

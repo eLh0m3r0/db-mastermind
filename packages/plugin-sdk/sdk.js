@@ -16,15 +16,21 @@ const METHODS = new Set([
   'state.set',
 ])
 
-/** An error the app answered with: `code` is CANCELLED, TIMEOUT, REFUSED, SQL, DISCONNECTED, PERMISSION, LIMIT, INVALID or UNKNOWN. */
+/**
+ * An error the app answered with: `code` is CANCELLED, TIMEOUT, REFUSED, SQL, DISCONNECTED, PERMISSION, LIMIT, INVALID
+ * or UNKNOWN. A plugin may make its own: `new DbmError('text')` (code UNKNOWN) or `new DbmError({ code, message })`.
+ */
 class DbmError extends Error {
   constructor(error) {
-    super(String(error?.message ?? 'Unknown error'))
+    const own = typeof error === 'string'
+    super(own ? error : String(error?.message ?? 'Unknown error'))
     this.name = 'DbmError'
-    this.code = typeof error?.code === 'string' ? error.code : 'UNKNOWN'
-    if (typeof error?.position === 'number') this.position = error.position
+    this.code = !own && typeof error?.code === 'string' ? error.code : 'UNKNOWN'
+    if (!own && typeof error?.position === 'number') this.position = error.position
   }
 }
+
+const UNSENDABLE = { code: 'INVALID', message: 'The value can’t be sent: it must be plain data.' }
 
 let port
 const queue = []
@@ -35,9 +41,15 @@ let resolveReady
 const ready = new Promise((resolve) => (resolveReady = resolve))
 let sharedAvailable = false
 
-function send(message) {
-  if (port) port.postMessage(message)
-  else queue.push(message)
+/** Posts one call; a value the port can't carry (a function, a DOM node) fails that call alone, as INVALID. */
+function post(message) {
+  try {
+    port.postMessage(message)
+  } catch {
+    const waiting = pending.get(message.id)
+    pending.delete(message.id)
+    waiting?.reject(new DbmError(UNSENDABLE))
+  }
 }
 
 function call(method, args = {}) {
@@ -45,7 +57,8 @@ function call(method, args = {}) {
   const id = nextId++
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject })
-    send({ id, method, args })
+    if (port) post({ id, method, args })
+    else queue.push({ id, method, args })
   })
 }
 
@@ -100,7 +113,7 @@ window.addEventListener('message', (event) => {
   port.onmessage = onPortMessage
   // The app shows the page only once it answers: a frame that loads without answering left its page.
   port.postMessage({ type: 'ready' })
-  for (const message of queue.splice(0)) port.postMessage(message)
+  for (const message of queue.splice(0)) post(message)
 })
 
 // A focused frame swallows the app's shortcuts: keys with Ctrl/⌘ and function keys the plugin left alone go to the app,

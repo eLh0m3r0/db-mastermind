@@ -325,7 +325,9 @@ Rules main enforces:
   10 s per tab (the rest are dropped without an error) and at most 300 characters; `setTitle` at most 80
   characters; both without control characters or bidi overrides. One save dialog at a time.
 - **openQuery / openTable / openView**: only on the tab's own connection; `openView` only views of the same
-  plugin; `payload` at most 256 KB of JSON.
+  plugin; `payload` at most 256 KB of JSON. `openView` always opens a new tab with the title given (or the view's),
+  never the asking tab or another open one (the menus' "show the open tab again" is for the user's clicks only), and
+  `beside: true` splits it next to the tab that asked.
 - **Values** (`params`, storage values, `payload`, `state`): JSON data only, walked with their depth (64) and size
   counted before anything is serialized; keys like `__proto__` and `constructor` stay plain data, and a parameter
   is found only among the values given (`Object.hasOwn`).
@@ -440,7 +442,8 @@ dbm.tools.register({
   caller's limit still wins and a longer one doesn't.
 - **E2E** (`e2e/flow121.mjs`: the examples end to end — install from a file, the view appears only on a matching
   connection, queries, storage, the tab's state after a reload, open as query, a file written through a stubbed
-  dialog, Cancel of a slow read (gone from `pg_stat_activity`), theme switch, removal; `e2e/flow122.mjs`: a hostile plugin (`e2e/plugins/hostile/`), 138 named checks —
+  dialog, a value the port can't carry (`INVALID`, the next call works), `openView` twice (new tabs, their own
+  state, beside the asking one), Cancel of a slow read (gone from `pg_stat_activity`), theme switch, removal; `e2e/flow122.mjs`: a hostile plugin (`e2e/plugins/hostile/`), 138 named checks —
   every way out of the frame (fetch, XHR, WebSocket, EventSource, sendBeacon, img/script/link of every `rel`, CSS
   `url()`/`@import`/`@font-face`, media, iframe/object/embed, `<a ping>`, forms with and without a target,
   `location`, meta refresh, `window.open`, `top`/`parent.location`, `pushState`, workers, a service worker,
@@ -453,8 +456,9 @@ dbm.tools.register({
   PROGRAM, pg_sleep) through the `--mcp` child an agent starts, a connection whose server is gone (`DISCONNECTED`
   without its host, user or port) and a page that never loads the SDK; a local HTTP server and a UDP socket count everything and
   must see nothing, and the database must be unchanged); `e2e/flow123.mjs`: the TypeScript example built, offered by
-  a team folder (notice once, nothing installed before the click), installed and opened on Flyway- and EF Core-shaped
-  tables in PostgreSQL, the frame has the focus when its tab is in front, Tab moves into the page, ⌘K from inside
+  a team folder (notice once: after a reload the uninstalled offer is listed and not announced again; nothing
+  installed before the click), installed and opened on Flyway- and EF Core-shaped
+  tables in PostgreSQL, the selected tab's own frame has the focus when its tab is in front, Tab moves into the page, ⌘K from inside
   opens the palette and Escape gives the focus back to the frame, `askAssistant` fills the assistant's input and
   sends nothing, the app's chat (a local OpenAI-compatible stand-in) calls `migrations_history` and answers from
   its result, a row action picks the migration, ⌘W from inside closes the tab).
