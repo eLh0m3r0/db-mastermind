@@ -406,7 +406,7 @@ dbm.tools.register({
 | SDK and theme served to frames | `packages/plugin-sdk/sdk.js`, `theme.css` (generated) |
 | Tab, frame, relay, menus, palette, Settings → Plugins | `apps/desktop/src/renderer/src/features/plugins/` |
 | MCP | `createMcpServer({ plugins })`, `dbmastermind-mcp --plugin` |
-| Examples | `examples/plugins/hello` (plain HTML, no build: every API member once, a table view, a row action and an AI tool) |
+| Examples | `examples/plugins/hello` (plain HTML, no build: every API member once, a table view, a row action and an AI tool) and `examples/plugins/migration-history` (TypeScript, esbuild; not a workspace: its own package.json and lock file with exact dev dependencies; a connection view, a table view, a row action and two AI tools over Flyway, EF Core, Rails/Active Record, Django, Liquibase, Alembic, Knex and Prisma tables, recognised by their columns; `npm run dev` serves it in a browser with a stand-in SDK in `mock/@dbm/`; `node --test` unit tests; `types/dbm.d.ts` is a copy the core tests keep equal to the SDK's) |
 | Hostile test plugin | `e2e/plugins/hostile/` (flow122 only; never under `examples/`) |
 
 ## Tests
@@ -435,7 +435,14 @@ dbm.tools.register({
   `db.query` (DELETE, setval, two statements, COPY TO PROGRAM, pg_read_file, SET then pg_sleep, DO, CREATE TEMP
   TABLE, LISTEN/NOTIFY, pg_terminate_backend, large objects, dblink), 1,000 queries at once, the in-front rules
   from a background tab, toasts, and leaving the page; a local HTTP server and a UDP socket count everything and
-  must see nothing, and the database must be unchanged).
+  must see nothing, and the database must be unchanged); `e2e/flow123.mjs`: the TypeScript example built, offered by
+  a team folder (notice once, nothing installed before the click), installed and opened on Flyway- and EF Core-shaped
+  tables in PostgreSQL, the frame has the focus when its tab is in front, Tab moves into the page, ⌘K from inside
+  opens the palette and Escape gives the focus back to the frame, `askAssistant` fills the assistant's input and
+  sends nothing, the app's chat (a local OpenAI-compatible stand-in) calls `migrations_history` and answers from
+  its result, a row action picks the migration, ⌘W from inside closes the tab).
+- CI (`unit` job): `dbm plugin check` and `pack` on both examples, the TypeScript one installed with `npm ci`,
+  type-checked, tested and built first.
 
 ## Not in version 0
 

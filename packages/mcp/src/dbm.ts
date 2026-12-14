@@ -4,6 +4,7 @@ import {
   buildDataDictionary,
   checkPlugin,
   packPluginFolder,
+  type PluginWhen,
   cellToText,
   checkModel,
   CODE_FORMATS,
@@ -400,8 +401,13 @@ async function plugin(o: Options, io: DbmIo): Promise<number> {
     lines.push(`${m.name} ${m.version} (${m.id}), API version ${m.apiVersion}`)
     lines.push(`Permissions: ${m.permissions.length ? m.permissions.join(', ') : 'none'}`)
     lines.push(`${r.files} files, ${Math.round(r.bytes / 1024)} KB${r.sha256 ? `, sha256 ${r.sha256}` : ''}`)
-    for (const v of m.contributes.views) lines.push(`View ${v.id}: "${v.title}" (${v.scope}) → ${v.entry}${v.when ? ` when ${JSON.stringify(v.when)}` : ''}`)
-    for (const a of m.contributes.actions) lines.push(`Action ${a.id}: "${a.title}" on ${a.on} → view ${a.view}`)
+    const when = (w: PluginWhen | undefined) => {
+      if (!w) return ''
+      const parts = [w.drivers && `drivers ${w.drivers.join(', ')}`, w.products && `products ${w.products.join(', ')}`, w.tables && `${w.tables.length === 1 ? 'a table' : `one of ${w.tables.length} table shapes`} (${w.tables.map((t) => t.name ?? t.columns.join('+')).join('; ')})`]
+      return ` when ${parts.filter(Boolean).join(', ')}`
+    }
+    for (const v of m.contributes.views) lines.push(`View ${v.id}: "${v.title}" (${v.scope}) → ${v.entry}${when(v.when)}`)
+    for (const a of m.contributes.actions) lines.push(`Action ${a.id}: "${a.title}" on ${a.on} → view ${a.view}${when(a.when)}`)
     for (const t of r.tools) lines.push(`AI tool ${t.name}: ${t.description}`)
   }
   for (const p of r.problems) lines.push(`Problem: ${p}`)

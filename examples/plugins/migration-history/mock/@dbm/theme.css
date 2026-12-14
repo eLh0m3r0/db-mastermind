@@ -1,0 +1,9 @@
+/* A stand-in for the app's theme for `npm run dev`: the app serves the real one with its colors and fonts. */
+:root { --dbm-bg: #fff; --dbm-bg-hover: #f2f2f2; --dbm-bg-active: #e6e6e6; --dbm-border: #ddd; --dbm-text-muted: #666; --dbm-danger: #c00; --dbm-accent-soft: #e8f0ff; --dbm-radius-small: 4px; }
+body { margin: 0; font: 13px system-ui, sans-serif; }
+.dbm-toolbar { display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--dbm-border); }
+.dbm-badge { padding: 1px 6px; border-radius: 9px; background: var(--dbm-bg-active); font-size: 11px; }
+.dbm-table { border-collapse: collapse; width: 100%; }
+.dbm-table th, .dbm-table td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--dbm-border); }
+.dbm-mono { font-family: ui-monospace, monospace; }
+.dbm-empty { color: var(--dbm-text-muted); }

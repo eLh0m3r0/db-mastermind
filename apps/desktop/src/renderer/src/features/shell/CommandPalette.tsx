@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Command } from 'cmdk'
 import { Activity, BookOpen, FileCode2, FileSpreadsheet, LayoutDashboard, FileText, Puzzle, Rows3, ShieldCheck, Eye, GitCompare, Moon, Network, Plug, Plus, RefreshCw, Search, Settings, Sparkles, Sun, Table2, TerminalSquare, Unplug, Columns2, Download } from 'lucide-react'
@@ -48,6 +48,19 @@ export function CommandPalette() {
     setUi({ palette: undefined })
     setSearch('')
   }
+  // Escape gives the focus back to what had it (a plugin's frame, an editor); a command that moved it keeps it there.
+  // (Taken while rendering the opened palette: by the effect its input has the focus already.)
+  const returnTo = useRef<Element | null>(null)
+  if (mode && !returnTo.current) returnTo.current = document.activeElement
+  useEffect(() => {
+    if (mode) return
+    const back = returnTo.current
+    returnTo.current = null
+    if (back instanceof HTMLElement && back !== document.body)
+      requestAnimationFrame(() => {
+        if (back.isConnected && (!document.activeElement || document.activeElement === document.body)) back.focus()
+      })
+  }, [mode])
   const run = (fn: () => void) => {
     close()
     fn()

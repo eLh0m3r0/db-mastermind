@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -47,5 +47,11 @@ describe('dbm plugin check / pack', () => {
     cpSync(hello, linked, { recursive: true })
     symlinkSync('/etc/hosts', join(linked, 'hosts'))
     await expect(packPluginFolder(linked)).rejects.toThrow(/symbolic link/)
+  })
+
+  it('the TypeScript example’s copy of the API types is the SDK’s own', () => {
+    const sdk = new URL('../../plugin-sdk/dbm.d.ts', import.meta.url)
+    const copy = new URL('../../../examples/plugins/migration-history/types/dbm.d.ts', import.meta.url)
+    expect(readFileSync(copy, 'utf8')).toBe(readFileSync(sdk, 'utf8'))
   })
 })

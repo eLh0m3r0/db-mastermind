@@ -1,0 +1,46 @@
+.dbm-toolbar .spacer {
+  flex: 1;
+}
+.layout {
+  display: flex;
+  min-height: 0;
+}
+nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 200px;
+  padding: 8px;
+  border-right: 1px solid var(--dbm-border);
+}
+nav button {
+  all: unset;
+  cursor: pointer;
+  padding: 6px 8px;
+  border-radius: var(--dbm-radius-small);
+}
+nav button:hover {
+  background: var(--dbm-bg-hover);
+}
+nav button[aria-current='true'] {
+  background: var(--dbm-bg-active);
+}
+nav small {
+  display: block;
+  color: var(--dbm-text-muted);
+}
+main {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 16px;
+}
+.summary {
+  margin: 0 0 8px;
+  color: var(--dbm-text-muted);
+}
+tr.failed td {
+  color: var(--dbm-danger);
+}
+tr.picked td {
+  background: var(--dbm-accent-soft);
+}

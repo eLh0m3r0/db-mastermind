@@ -1,0 +1,303 @@
+{
+  "id": "example.migration-history",
+  "name": "Migration history",
+  "version": "1.0.0",
+  "apiVersion": 0,
+  "description": "Shows the migration history that Flyway, EF Core, Rails, Django, Liquibase, Alembic, Knex or Prisma keep in the database, and gives the assistant tools to read it.",
+  "author": "DB Mastermind examples",
+  "permissions": [
+    "read",
+    "ai-tools"
+  ],
+  "locales": {
+    "cs": {
+      "name": "Historie migrací",
+      "description": "Ukáže historii migrací, kterou v databázi vedou Flyway, EF Core, Rails, Django, Liquibase, Alembic, Knex nebo Prisma, a dá asistentovi nástroje, jak ji číst.",
+      "views.migrations.title": "Migrace",
+      "views.history.title": "Historie migrací",
+      "actions.row.title": "Ukázat v historii migrací"
+    }
+  },
+  "contributes": {
+    "views": [
+      {
+        "id": "migrations",
+        "title": "Migrations",
+        "icon": "history",
+        "entry": "index.html",
+        "scope": "connection",
+        "when": {
+          "tables": [
+            {
+              "columns": [
+                "installed_rank",
+                "version",
+                "script",
+                "checksum",
+                "success"
+              ]
+            },
+            {
+              "columns": [
+                "MigrationId",
+                "ProductVersion"
+              ]
+            },
+            {
+              "columns": [
+                "id",
+                "author",
+                "filename",
+                "dateexecuted",
+                "orderexecuted"
+              ]
+            },
+            {
+              "columns": [
+                "migration_name",
+                "checksum",
+                "finished_at",
+                "applied_steps_count"
+              ]
+            },
+            {
+              "name": "django_migrations",
+              "columns": [
+                "app",
+                "name",
+                "applied"
+              ]
+            },
+            {
+              "columns": [
+                "name",
+                "batch",
+                "migration_time"
+              ]
+            },
+            {
+              "name": "schema_migrations",
+              "columns": [
+                "version"
+              ]
+            },
+            {
+              "name": "alembic_version",
+              "columns": [
+                "version_num"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "history",
+        "title": "Migration history",
+        "icon": "history",
+        "entry": "index.html",
+        "scope": "table",
+        "when": {
+          "tables": [
+            {
+              "columns": [
+                "installed_rank",
+                "version",
+                "script",
+                "checksum",
+                "success"
+              ]
+            },
+            {
+              "columns": [
+                "MigrationId",
+                "ProductVersion"
+              ]
+            },
+            {
+              "columns": [
+                "id",
+                "author",
+                "filename",
+                "dateexecuted",
+                "orderexecuted"
+              ]
+            },
+            {
+              "columns": [
+                "migration_name",
+                "checksum",
+                "finished_at",
+                "applied_steps_count"
+              ]
+            },
+            {
+              "name": "django_migrations",
+              "columns": [
+                "app",
+                "name",
+                "applied"
+              ]
+            },
+            {
+              "columns": [
+                "name",
+                "batch",
+                "migration_time"
+              ]
+            },
+            {
+              "name": "schema_migrations",
+              "columns": [
+                "version"
+              ]
+            },
+            {
+              "name": "alembic_version",
+              "columns": [
+                "version_num"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "actions": [
+      {
+        "id": "row",
+        "title": "Show in the migration history",
+        "on": "row",
+        "view": "history",
+        "when": {
+          "tables": [
+            {
+              "columns": [
+                "installed_rank",
+                "version",
+                "script",
+                "checksum",
+                "success"
+              ]
+            },
+            {
+              "columns": [
+                "MigrationId",
+                "ProductVersion"
+              ]
+            },
+            {
+              "columns": [
+                "id",
+                "author",
+                "filename",
+                "dateexecuted",
+                "orderexecuted"
+              ]
+            },
+            {
+              "columns": [
+                "migration_name",
+                "checksum",
+                "finished_at",
+                "applied_steps_count"
+              ]
+            },
+            {
+              "name": "django_migrations",
+              "columns": [
+                "app",
+                "name",
+                "applied"
+              ]
+            },
+            {
+              "columns": [
+                "name",
+                "batch",
+                "migration_time"
+              ]
+            },
+            {
+              "name": "schema_migrations",
+              "columns": [
+                "version"
+              ]
+            },
+            {
+              "name": "alembic_version",
+              "columns": [
+                "version_num"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "tools": {
+      "entry": "tools.js",
+      "prefix": "migrations",
+      "when": {
+        "tables": [
+          {
+            "columns": [
+              "installed_rank",
+              "version",
+              "script",
+              "checksum",
+              "success"
+            ]
+          },
+          {
+            "columns": [
+              "MigrationId",
+              "ProductVersion"
+            ]
+          },
+          {
+            "columns": [
+              "id",
+              "author",
+              "filename",
+              "dateexecuted",
+              "orderexecuted"
+            ]
+          },
+          {
+            "columns": [
+              "migration_name",
+              "checksum",
+              "finished_at",
+              "applied_steps_count"
+            ]
+          },
+          {
+            "name": "django_migrations",
+            "columns": [
+              "app",
+              "name",
+              "applied"
+            ]
+          },
+          {
+            "columns": [
+              "name",
+              "batch",
+              "migration_time"
+            ]
+          },
+          {
+            "name": "schema_migrations",
+            "columns": [
+              "version"
+            ]
+          },
+          {
+            "name": "alembic_version",
+            "columns": [
+              "version_num"
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

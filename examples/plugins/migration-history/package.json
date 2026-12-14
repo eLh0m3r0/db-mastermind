@@ -1,0 +1,23 @@
+{
+  "name": "dbm-plugin-migration-history",
+  "private": true,
+  "version": "1.0.0",
+  "description": "An example DB Mastermind plugin in TypeScript: the migration history of Flyway, EF Core, Rails, Django, Liquibase, Alembic, Knex and Prisma.",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node build.mjs --serve",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"test/*.test.ts\"",
+    "check": "npm run build && dbm plugin check dist",
+    "pack": "npm run build && dbm plugin pack dist --out migration-history.dbmplugin"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.5",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

@@ -1,0 +1,32 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="/@dbm/theme.css" />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="view.js"></script>
+  </head>
+  <body>
+    <div class="dbm-toolbar">
+      <strong id="title">Migrations</strong>
+      <span class="dbm-badge" id="tool"></span>
+      <span class="spacer"></span>
+      <button class="dbm-button" id="open-query" disabled>Open as query</button>
+      <button class="dbm-button" id="open-table" disabled>Open table</button>
+      <button class="dbm-button" id="ask" disabled>Ask the assistant</button>
+      <button class="dbm-button" id="refresh">Refresh</button>
+    </div>
+    <div class="layout">
+      <nav id="tables" hidden></nav>
+      <main>
+        <p id="summary" class="summary"></p>
+        <table class="dbm-table">
+          <thead>
+            <tr><th>Version</th><th>Description</th><th>Applied</th><th>Status</th><th>Detail</th></tr>
+          </thead>
+          <tbody id="rows"><tr><td colspan="5" class="dbm-empty">Loading…</td></tr></tbody>
+        </table>
+      </main>
+    </div>
+  </body>
+</html>

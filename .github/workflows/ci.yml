@@ -79,6 +79,19 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build -w packages/mcp
+      # The plugin examples as their authors build them: checked and packed with the dbm CLI just built. The TypeScript
+      # one is not a workspace (its own package.json and lock file), so it installs on its own.
+      - name: Plugin examples
+        run: |
+          node packages/mcp/dist/dbm.js plugin check examples/plugins/hello
+          node packages/mcp/dist/dbm.js plugin pack examples/plugins/hello --out "$RUNNER_TEMP/hello.dbmplugin"
+          cd examples/plugins/migration-history
+          npm ci --no-audit --no-fund
+          npm run typecheck
+          npm test
+          npm run build
+          node ../../../packages/mcp/dist/dbm.js plugin check dist
+          node ../../../packages/mcp/dist/dbm.js plugin pack dist --out "$RUNNER_TEMP/migration-history.dbmplugin"
       - name: Start ClickHouse
         run: |
           docker run -d --name clickhouse -p 18123:8123 -e CLICKHOUSE_USER=default -e CLICKHOUSE_PASSWORD=mastermind --ulimit nofile=262144:262144 clickhouse/clickhouse-server:24.8

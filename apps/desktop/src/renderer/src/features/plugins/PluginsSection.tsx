@@ -83,9 +83,11 @@ function TeamOfferRow({ offer: o }: { offer: PluginTeamOffer }) {
         <span className="text-[13px] font-medium">{m.name}</span>
         <span className="text-[12px] text-fg-faint">{m.version}</span>
         {m.author && <span className="text-[12px] text-fg-muted">· {m.author}</span>}
-        <span className="ml-auto font-mono text-[11.5px] text-fg-faint">{o.file}</span>
       </div>
       {m.description && <p className="text-[12.5px] text-fg-muted">{m.description}</p>}
+      <p className="truncate font-mono text-[11.5px] text-fg-faint" title={o.file}>
+        {o.file}
+      </p>
       <ul className="list-disc pl-5 text-[12px] text-fg-muted">
         {m.permissions.map((perm) => (
           <li key={perm}>{permissionText(perm)}</li>
