@@ -86,6 +86,11 @@ export async function openModel(path?: string): Promise<void> {
  * A .json is a model only when it is a drawDB diagram; any other JSON is data.
  */
 export function openFile(path: string): void {
+  // A plugin package: the install dialog (nothing is installed without the user's click).
+  if (PLUGIN_FILE.test(path)) {
+    void import('@/features/plugins/plugins').then((m) => m.installPlugin(path))
+    return
+  }
   if (/\.json$/i.test(path)) {
     void api.isModelFile(path).then(
       (model) => (model ? openModel(path) : queryFile(path)),
@@ -97,6 +102,8 @@ export function openFile(path: string): void {
 }
 
 export const SQL_FILE = /\.sql$/i
+
+export const PLUGIN_FILE = /\.dbmplugin$/i
 
 /** A project's own description of its connections: a .env file or a docker-compose file. */
 export const PROJECT_FILE = /^\.env(\.[\w.-]+)?$|^(docker-)?compose(\.[\w-]+)?\.ya?ml$/i

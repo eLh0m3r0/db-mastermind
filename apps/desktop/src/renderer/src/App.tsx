@@ -12,7 +12,7 @@ import { ContextMenuHost } from '@/components/ui/ContextMenu'
 import { Splitter } from '@/components/ui/Splitter'
 import { Toasts } from '@/components/ui/Toasts'
 import { bridge } from '@/lib/api'
-import { MODEL_FILE, modelConnection, openFile, openModel, openSqlFile, PROJECT_FILE, QUERYABLE_FILE, SQL_FILE } from '@/lib/files'
+import { MODEL_FILE, modelConnection, openFile, openModel, openSqlFile, PLUGIN_FILE, PROJECT_FILE, QUERYABLE_FILE, SQL_FILE } from '@/lib/files'
 import { onCommand, runCommand } from '@/lib/commands'
 import { t } from '@/lib/i18n'
 import { installKeymap } from '@/lib/keymap'
@@ -43,6 +43,8 @@ import { setSidebarShown, toggleSidebar, useSidebarShown } from './features/shel
 import { Sidebar, useCurrentConnectionId, importFromProject } from './features/sidebar/Sidebar'
 import { StructureView } from './features/structure/StructureView'
 import { TableView } from './features/table/TableView'
+import { PluginView } from './features/plugins/PluginView'
+import { watchPlugins } from './features/plugins/plugins'
 
 function useGlobalCommands() {
   const currentConnection = useCurrentConnectionId()
@@ -179,7 +181,7 @@ function useFileDrop() {
       const project = files.find((f, i) => PROJECT_FILE.test(f.name) || !!items[i]?.webkitGetAsEntry()?.isDirectory)
       // (A file the system can't name, such as one dragged out of a browser, is no project.)
       if (project && bridge.pathForFile(project)) return void importFromProject(bridge.pathForFile(project))
-      const file = files.find((f) => SQL_FILE.test(f.name) || MODEL_FILE.test(f.name) || QUERYABLE_FILE.test(f.name))
+      const file = files.find((f) => SQL_FILE.test(f.name) || MODEL_FILE.test(f.name) || QUERYABLE_FILE.test(f.name) || PLUGIN_FILE.test(f.name))
       if (file) openFile(bridge.pathForFile(file))
       else toast({ kind: 'info', message: t('Drop a SQL script or a model (DBML, DeZign, MySQL Workbench, drawDB, Mermaid, Prisma) to open it, a CSV, Parquet, JSON or Excel file to query it with SQL, or a project folder, .env or docker-compose file to import its connections') })
     }
@@ -252,7 +254,9 @@ export function App() {
       toast({ kind: 'error', message: t('DB Mastermind {version} could not be downloaded', { version: info.version }), detail: t(info.message), duration: 0 }),
     )
     const uninstall = installKeymap()
+    const offPlugins = watchPlugins()
     return () => {
+      offPlugins()
       offFailed()
       offTeam()
       offProposals()
@@ -327,6 +331,7 @@ export function App() {
                 {tab.kind === 'model' && <ModelView tab={tab} focused={focused} />}
                 {tab.kind === 'dashboard' && <DashboardView tab={tab} />}
                 {tab.kind === 'search' && <FindValueView tab={tab} />}
+                {tab.kind === 'plugin' && <PluginView tab={tab} visible={visible} />}
               </div>
               )
             })}

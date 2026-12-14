@@ -44,6 +44,7 @@ import { HistoryPanel, SavedQueriesPanel } from './LibraryPanels'
 import { SchemaTree } from './SchemaTree'
 import { t, tp, useT } from '@/lib/i18n'
 import { confirmAction } from '@/components/ui/ConfirmDialog'
+import { connectionPluginItems } from '../plugins/menu'
 
 export function useCurrentConnectionId(): string | undefined {
   const tab = useActiveTab()
@@ -153,6 +154,7 @@ export function connectionMenu(c: StoredConnection): Parameters<typeof openMenu>
           disabled: !useSettings.getState().settings?.teamFolder || !!c.managed,
           onClick: () => void teamAction(() => api.addConnectionToTeam(c.id), t('Added to the team folder (without password)')),
         },
+    ...connectionPluginItems(c.id),
     'separator',
     {
       label: c.managed ? t('Delete (managed by your organization)') : c.team ? t('Delete (remove it from the team folder first)') : t('Delete'),

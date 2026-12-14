@@ -1,6 +1,6 @@
 import { setSidebarShown, useSidebarShown } from './sidebar-shown'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Activity, BookOpen, Eye, FileCode2, LayoutDashboard, Rows3, ShieldCheck, GitCompare, Layers, Network, PanelLeft, Plus, Search, Sparkles, Table2, TerminalSquare, X, Columns2 } from 'lucide-react'
+import { Activity, BookOpen, Eye, FileCode2, LayoutDashboard, Puzzle, Rows3, ShieldCheck, GitCompare, Layers, Network, PanelLeft, Plus, Search, Sparkles, Table2, TerminalSquare, X, Columns2 } from 'lucide-react'
 import { findTableOrPartition } from '@dbmastermind/core/browser'
 import { runCommand } from '@/lib/commands'
 import { IconButton } from '@/components/ui/Button'
@@ -16,6 +16,7 @@ import { useSettings } from '@/store/settings'
 import { useTransactions } from '@/store/transactions'
 import { useCurrentConnectionId } from '../sidebar/Sidebar'
 import { useT } from '@/lib/i18n'
+import { tablePluginItems } from '../plugins/menu'
 
 /** How wide the fade over a cut-off end of the strip is (px). */
 const FADE = 28
@@ -27,7 +28,7 @@ const FADE = 28
  */
 export const TAB_FLOOR = 92
 
-export const TAB_ICONS = { query: TerminalSquare, table: Table2, structure: Layers, diagram: Network, knowledge: BookOpen, compare: GitCompare, activity: Activity, datacompare: Rows3, roles: ShieldCheck, model: FileCode2, dashboard: LayoutDashboard, search: Search }
+export const TAB_ICONS = { query: TerminalSquare, table: Table2, structure: Layers, diagram: Network, knowledge: BookOpen, compare: GitCompare, activity: Activity, datacompare: Rows3, roles: ShieldCheck, model: FileCode2, dashboard: LayoutDashboard, search: Search, plugin: Puzzle }
 
 export function TabBar() {
   const isView = (tab: Extract<Tab, { kind: 'table' }>) => {
@@ -165,6 +166,7 @@ export function TabBar() {
       'separator',
       { label: t('Open to the side'), icon: <Columns2 size={13} />, disabled: tabs.length < 2 || split?.right === tab.id, onClick: () => splitRight(tab.id) },
       ...(split ? [{ label: t('Close split view'), onClick: () => unsplit() }] : []),
+      ...(tab.kind === 'table' ? tablePluginItems(tab.connectionId, runtime[tab.connectionId]?.schema ? findTableOrPartition(runtime[tab.connectionId]!.schema!, tab.table) : undefined) : []),
       'separator',
       {
         label: t('Rename…'),

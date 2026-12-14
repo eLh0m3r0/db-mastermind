@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import type { DesignTable, DriverId, FilterNode, SortSpec, TableRef, DezignScripting, DezignSqlObject, DezignUserProperty, DezignLabel } from '@dbmastermind/core/browser'
-import type { DiagramNote, ModelDiagram, DiagramBox, DiagramDisplay, SqlFileFormat } from '@shared/api'
+import type { DiagramNote, ModelDiagram, DiagramBox, DiagramDisplay, PluginTarget, SqlFileFormat } from '@shared/api'
 import { api } from '@/lib/api'
 import { debounce, uid } from '@/lib/utils'
 import { t, tp } from '@/lib/i18n'
@@ -166,6 +166,19 @@ export interface SearchTab extends BaseTab {
   schema?: string
 }
 
+/** A plugin's view (docs/specs/plugins.md): its frame, bound to the tab's connection. */
+export interface PluginTab extends BaseTab {
+  kind: 'plugin'
+  pluginId: string
+  viewId: string
+  /** A table view or an action: the table (and the row) it was opened on. */
+  target?: PluginTarget
+  /** What another view of the same plugin handed over (ui.openView). */
+  payload?: unknown
+  /** What the plugin saved with the tab (state.set). */
+  state?: unknown
+}
+
 /** Server activity: sessions and running queries. */
 export interface ActivityTab extends BaseTab {
   kind: 'activity'
@@ -173,7 +186,7 @@ export interface ActivityTab extends BaseTab {
   section?: 'sessions' | 'queries' | 'storage'
 }
 
-export type Tab = QueryTab | TableTab | StructureTab | DiagramTab | KnowledgeTab | CompareTab | ActivityTab | DataCompareTab | RolesTab | ModelTab | DashboardTab | SearchTab
+export type Tab = QueryTab | TableTab | StructureTab | DiagramTab | KnowledgeTab | CompareTab | ActivityTab | DataCompareTab | RolesTab | ModelTab | DashboardTab | SearchTab | PluginTab
 export type NewTab =
   | Omit<QueryTab, 'id'>
   | Omit<TableTab, 'id'>
@@ -187,6 +200,7 @@ export type NewTab =
   | Omit<ModelTab, 'id'>
   | Omit<DashboardTab, 'id'>
   | Omit<SearchTab, 'id'>
+  | Omit<PluginTab, 'id'>
 
 /** Two tabs side by side; `activeTabId` is the focused one. */
 export interface SplitView {
@@ -324,6 +338,9 @@ function sameTarget(a: Tab, b: NewTab): boolean {
   }
   if (a.kind === 'diagram' && b.kind === 'diagram') return a.focus === b.focus && !a.tables && !b.tables
   if (a.kind === 'knowledge' && b.kind === 'knowledge') return true
+  if (a.kind === 'plugin' && b.kind === 'plugin') {
+    return a.pluginId === b.pluginId && a.viewId === b.viewId && a.payload === undefined && b.payload === undefined && JSON.stringify(a.target ?? null) === JSON.stringify(b.target ?? null)
+  }
   if (a.kind === 'query' && b.kind === 'query') {
     return !!a.object && !!b.object && a.object.kind === b.object.kind && a.object.name === b.object.name && (a.object.schema ?? '') === (b.object.schema ?? '') && (a.object.arguments ?? '') === (b.object.arguments ?? '')
   }

@@ -47,7 +47,7 @@ export function appShortcuts(): { command: string; mac: string }[] {
   })
 }
 
-function signature(e: KeyboardEvent): string {
+function signature(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'>): string {
   const parts: string[] = []
   if (e.metaKey || e.ctrlKey) parts.push('Mod')
   if (e.shiftKey) parts.push('Shift')
@@ -56,53 +56,66 @@ function signature(e: KeyboardEvent): string {
   return parts.join('+')
 }
 
-export function installKeymap(): () => void {
-  const onKey = (e: KeyboardEvent) => {
-    // Editors and grids handle their own keys first and mark them handled.
-    if (e.defaultPrevented) return
-    const sig = signature(e)
-    // Czech and other layouts type ě, š, č… on the digit row: match the physical key.
-    const digit = (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey ? /^Digit([1-9])$/.exec(e.code)?.[1] : /^Mod\+([1-9])$/.exec(sig)?.[1]
-    if (digit) {
-      const ws = useWorkspace.getState()
-      const index = digit === '9' ? ws.tabs.length - 1 : Number(digit) - 1
-      const tab = ws.tabs[index]
-      if (tab) {
-        e.preventDefault()
-        ws.activate(tab.id)
-      }
-      return
+/** What a key forwarded from a plugin's frame may do: move between tabs and open the app's own panels, nothing else. */
+const FROM_PLUGINS = new Set(['new-query', 'close-tab', 'palette', 'quick-open', 'settings', 'toggle-sidebar', 'toggle-ai'])
+
+type KeyLike = Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey' | 'defaultPrevented' | 'preventDefault'>
+
+/** A keydown a plugin's frame forwarded (the SDK sends Ctrl/⌘ and function keys the plugin left alone). */
+export function runForwardedKey(k: { key: unknown; code: unknown; ctrlKey: unknown; metaKey: unknown; shiftKey: unknown; altKey: unknown }): void {
+  if (typeof k.key !== 'string' || typeof k.code !== 'string' || k.key.length > 32 || k.code.length > 32) return
+  onKey({ key: k.key, code: k.code, ctrlKey: k.ctrlKey === true, metaKey: k.metaKey === true, shiftKey: k.shiftKey === true, altKey: k.altKey === true, defaultPrevented: false, preventDefault: () => {} }, FROM_PLUGINS)
+}
+
+function onKey(e: KeyLike, only?: Set<string>) {
+  // Editors and grids handle their own keys first and mark them handled.
+  if (e.defaultPrevented) return
+  const sig = signature(e)
+  // Czech and other layouts type ě, š, č… on the digit row: match the physical key.
+  const digit = (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey ? /^Digit([1-9])$/.exec(e.code)?.[1] : /^Mod\+([1-9])$/.exec(sig)?.[1]
+  if (digit) {
+    const ws = useWorkspace.getState()
+    const index = digit === '9' ? ws.tabs.length - 1 : Number(digit) - 1
+    const tab = ws.tabs[index]
+    if (tab) {
+      e.preventDefault()
+      ws.activate(tab.id)
     }
-    // Next / previous tab: Ctrl+Tab everywhere, ⌘⇧] / ⌘⇧[ on a Mac (Safari, Chrome, VS Code), Ctrl+PageDown / PageUp.
-    const step =
-      e.ctrlKey && e.key === 'Tab'
-        ? e.shiftKey
-          ? -1
-          : 1
-        : isMac && e.metaKey && e.shiftKey && !e.altKey && (e.code === 'BracketRight' || e.code === 'BracketLeft')
-          ? e.code === 'BracketRight'
+    return
+  }
+  // Next / previous tab: Ctrl+Tab everywhere, ⌘⇧] / ⌘⇧[ on a Mac (Safari, Chrome, VS Code), Ctrl+PageDown / PageUp.
+  const step =
+    e.ctrlKey && e.key === 'Tab'
+      ? e.shiftKey
+        ? -1
+        : 1
+      : isMac && e.metaKey && e.shiftKey && !e.altKey && (e.code === 'BracketRight' || e.code === 'BracketLeft')
+        ? e.code === 'BracketRight'
+          ? 1
+          : -1
+        : e.ctrlKey && !e.shiftKey && !e.altKey && (e.key === 'PageDown' || e.key === 'PageUp')
+          ? e.key === 'PageDown'
             ? 1
             : -1
-          : e.ctrlKey && !e.shiftKey && !e.altKey && (e.key === 'PageDown' || e.key === 'PageUp')
-            ? e.key === 'PageDown'
-              ? 1
-              : -1
-            : 0
-    if (step) {
-      const ws = useWorkspace.getState()
-      const i = ws.tabs.findIndex((t) => t.id === ws.activeTabId)
-      const next = ws.tabs[(i + step + ws.tabs.length) % ws.tabs.length]
-      if (next) {
-        e.preventDefault()
-        ws.activate(next.id)
-      }
-      return
+          : 0
+  if (step) {
+    const ws = useWorkspace.getState()
+    const i = ws.tabs.findIndex((t) => t.id === ws.activeTabId)
+    const next = ws.tabs[(i + step + ws.tabs.length) % ws.tabs.length]
+    if (next) {
+      e.preventDefault()
+      ws.activate(next.id)
     }
-    const command = KEYMAP[sig]
-    if (!command) return
-    e.preventDefault()
-    runCommand(command)
+    return
   }
-  window.addEventListener('keydown', onKey)
-  return () => window.removeEventListener('keydown', onKey)
+  const command = KEYMAP[sig]
+  if (!command || (only && !only.has(command))) return
+  e.preventDefault()
+  runCommand(command)
+}
+
+export function installKeymap(): () => void {
+  const listener = (e: KeyboardEvent) => onKey(e)
+  window.addEventListener('keydown', listener)
+  return () => window.removeEventListener('keydown', listener)
 }

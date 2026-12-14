@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Command } from 'cmdk'
-import { Activity, BookOpen, FileCode2, FileSpreadsheet, LayoutDashboard, FileText, Rows3, ShieldCheck, Eye, GitCompare, Moon, Network, Plug, Plus, RefreshCw, Search, Settings, Sparkles, Sun, Table2, TerminalSquare, Unplug, Columns2, Download } from 'lucide-react'
+import { Activity, BookOpen, FileCode2, FileSpreadsheet, LayoutDashboard, FileText, Puzzle, Rows3, ShieldCheck, Eye, GitCompare, Moon, Network, Plug, Plus, RefreshCw, Search, Settings, Sparkles, Sun, Table2, TerminalSquare, Unplug, Columns2, Download } from 'lucide-react'
 import { Kbd } from '@/components/ui/Input'
 import { api, keys } from '@/lib/api'
 import { runCommand } from '@/lib/commands'
@@ -17,6 +17,7 @@ import { useWorkspace } from '@/store/workspace'
 import { DriverIcon } from '../connections/drivers'
 import { connectAndSelect, useCurrentConnectionId } from '../sidebar/Sidebar'
 import { TAB_ICONS } from './TabBar'
+import { connectionEntries, openEntry, usePlugins } from '../plugins/plugins'
 import { t as translate, useT } from '@/lib/i18n'
 
 /** Server activity on one of its sections: the connection's open activity tab, or a new one. */
@@ -40,6 +41,8 @@ export function CommandPalette() {
   const activeTabId = useWorkspace((s) => s.activeTabId)
   const activate = useWorkspace((s) => s.activate)
   const [search, setSearch] = useState('')
+  // (Read so the palette shows a plugin installed while it is open.)
+  usePlugins((s) => s.version)
   const t = useT()
   const close = () => {
     setUi({ palette: undefined })
@@ -101,6 +104,8 @@ export function CommandPalette() {
     { id: 'theme', label: dark ? t('Switch to light theme') : t('Switch to dark theme'), icon: dark ? <Sun size={14} /> : <Moon size={14} />, run: () => void useSettings.getState().update({ theme: dark ? 'light' : 'dark' }) },
     { id: 'settings', label: t('Settings…'), icon: <Settings size={14} />, shortcut: keys('⌘,'), run: () => setUi({ modal: { kind: 'settings' } }) },
     { id: 'disconnect', label: t('Disconnect'), icon: <Unplug size={14} />, run: () => runCommand('disconnect'), needsConnection: true },
+    // Plugins' views where their `when` holds on the current connection.
+    ...(connectionId ? connectionEntries(connectionId) : []).map((e) => ({ id: `plugin:${e.plugin.id}:${e.viewId}:${e.title}`, label: e.title, icon: <Puzzle size={14} />, run: () => void openEntry(connectionId!, e), needsConnection: true })),
   ]
 
   // The palette filters itself (cmdk would sort the groups by score): commands first, then connections, then tables.

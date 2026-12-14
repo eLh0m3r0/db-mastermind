@@ -74,6 +74,7 @@ import { useAiAllowed } from '../ai/AiPermissions'
 import { tp, useT } from '@/lib/i18n'
 import { aiErrorToast } from '@/lib/ai-error-toast'
 import { askText, confirmAction } from '@/components/ui/ConfirmDialog'
+import { rowPluginItems } from '../plugins/menu'
 
 /** Text, NULL, or an SQL expression the database evaluates on save (shown as `= expr` in the grid). */
 type EditValue = string | null | { $sql: string }
@@ -721,6 +722,7 @@ export function TableView({ tab, active, focused = active }: { tab: TableTab; ac
         })),
       })
     }
+    items.push(...rowPluginItems(tab.connectionId, table, Object.fromEntries(fields.map((f, i) => [f.name, displayRows[pos.row]?.[i] ?? null]))))
     if (editable) {
       items.push(
         'separator',

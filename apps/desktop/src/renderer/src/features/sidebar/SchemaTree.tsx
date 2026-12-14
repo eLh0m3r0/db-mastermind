@@ -44,6 +44,7 @@ import { askAi, useUi } from '@/store/ui'
 import { useAiAllowed } from '@/features/ai/AiPermissions'
 import { useWorkspace } from '@/store/workspace'
 import { tp, useT } from '@/lib/i18n'
+import { tablePluginItems } from '../plugins/menu'
 
 type Node =
   | { kind: 'schema'; key: string; name: string; count: number; depth: 0 }
@@ -276,6 +277,7 @@ export function SchemaTree({ connection, schema }: { connection: StoredConnectio
             },
           ]
         : []),
+      ...tablePluginItems(connection.id, t),
       'separator',
       { label: tr('New query: SELECT'), icon: <TerminalSquare size={13} />, onClick: () => newQuery(connection.id, generateSql('select', t, connection), t.name) },
       {

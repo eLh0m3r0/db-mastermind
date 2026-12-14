@@ -6,7 +6,7 @@ import { rememberChosenPath } from './chosen-paths'
  * Files the app opens when they are handed to it: SQL scripts, models (its own, DeZign's, MySQL Workbench's, drawDB's,
  * Mermaid ER diagrams, Prisma schemas), and data files that are queried with SQL.
  */
-const OPENABLE = /\.(sql|dbml|dez|dezproj|mwb|mmd|mermaid|prisma|ddb|csv|tsv|parquet|json|jsonl|ndjson|xlsx|sqlite|sqlite3|db3|duckdb)$/i
+const OPENABLE = /\.(sql|dbml|dez|dezproj|mwb|mmd|mermaid|prisma|ddb|csv|tsv|parquet|json|jsonl|ndjson|xlsx|sqlite|sqlite3|db3|duckdb|dbmplugin)$/i
 
 let pending: string[] = []
 let deliver: ((path: string) => void) | undefined
