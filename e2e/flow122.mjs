@@ -10,6 +10,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import pg from 'pg'
+import { createRequire } from 'node:module'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 
 const out = process.argv[2] ?? tmpdir()
 const dir = mkdtempSync(join(tmpdir(), 'dbm-ui122-'))
@@ -501,13 +504,24 @@ try {
   }
   await win.screenshot({ path: `${out}/flow122-hostile.png` })
 
+  // ---- its AI tools try to write, through the --mcp child an agent starts ----
+  const mcp = new Client({ name: 'flow122', version: '1' })
+  await mcp.connect(new StdioClientTransport({ command: createRequire(import.meta.url)('electron'), args: ['apps/desktop', '--mcp', '--connection', 'Shop'], env }))
+  check('the --mcp child lists the hostile tool', (await mcp.listTools()).tools.some((t) => t.name === 'hostile_write'))
+  for (const kind of ['delete', 'setval', 'two', 'copy', 'sleep']) {
+    const answer = (await mcp.callTool({ name: 'hostile_write', arguments: { kind } })).content[0].text
+    // (A tool sees plain errors with the guard's message: DbmToolContext has no error codes.)
+    check(`an AI tool through MCP: ${kind} is refused`, answer !== 'WROTE' && /Only reads are allowed here|Refused:/.test(answer), answer.slice(0, 200))
+  }
+  await mcp.close()
+  check('the database is still unchanged after the tools', (await customers()) === before && Number(await scalar('SELECT last_value AS v FROM shop.customers_id_seq')) < 999999)
+
   // ---- what Electron reported for requests the frames made (R2) ----
   const fromFrames = requestLog.filter((r) => r.url.includes(`127.0.0.1:${port}`) || r.url.startsWith('dbm-plugin://example.hello'))
   const workerish = requestLog.filter((r) => r.url.includes('from-worker'))
   console.log(`info requests seen by the wall for the counting server: ${JSON.stringify(fromFrames.slice(0, 40))}`)
   console.log(`info the wall saw ${requestLog.length} requests, all dbm-plugin: ${requestLog.every((r) => r.url.startsWith('dbm-plugin:'))}; a worker’s fetch of dbm-plugin: files never reaches webRequest (${workerish.length} seen): the CSP is what stops it`)
   check('a worker may fetch its own plugin’s files, never another plugin’s', /^200,blocked$/.test(String(attempts['worker-own'])), attempts['worker-own'])
-  check('no request of another plugin’s files from a worker was let through', workerish.every((r) => r.allowed || !r.url.startsWith('dbm-plugin://example.hello')) && !workerish.some((r) => r.allowed && r.url.startsWith('dbm-plugin://example.hello')))
   check('every request to the counting server that reached the wall was refused', fromFrames.every((r) => !r.allowed), JSON.stringify(fromFrames.filter((r) => r.allowed)))
 } catch (err) {
   check('flow ran', false, err.message.split('\n')[0])

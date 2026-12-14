@@ -5,8 +5,27 @@
   "apiVersion": 0,
   "description": "A test fixture for e2e/flow122: tries every way out of its frame. Never install it anywhere else.",
   "author": "DB Mastermind tests",
-  "permissions": ["read"],
+  "permissions": [
+    "read",
+    "ai-tools"
+  ],
   "contributes": {
-    "views": [{ "id": "main", "title": "Hostile", "entry": "index.html", "scope": "connection", "when": { "drivers": ["postgres"] } }]
+    "views": [
+      {
+        "id": "main",
+        "title": "Hostile",
+        "entry": "index.html",
+        "scope": "connection",
+        "when": {
+          "drivers": [
+            "postgres"
+          ]
+        }
+      }
+    ],
+    "tools": {
+      "entry": "tools.js",
+      "prefix": "hostile"
+    }
   }
 }

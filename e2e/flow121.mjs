@@ -12,6 +12,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { strToU8, zipSync } from 'fflate'
+import pg from 'pg'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 
@@ -179,11 +180,23 @@ try {
   const attr = await frame.evaluate(() => document.documentElement.dataset.theme)
   check('theme switch reaches the frame', after !== before && after.startsWith(attr), `${before} → ${after} (${attr})`)
 
-  // A slow read is cancelled.
+  // A slow read is cancelled: the plugin hears CANCELLED and the server's statement is gone.
+  const admin = new pg.Client({ host: '127.0.0.1', port: 54329, user: 'postgres', password: 'mastermind', database: 'mastermind' })
+  await admin.connect()
+  const running = async () =>
+    Number((await admin.query("SELECT count(*) AS n FROM pg_stat_activity WHERE state = 'active' AND query LIKE '%generate_series(1, 5000000000)%' AND pid <> pg_backend_pid()")).rows[0].n)
   await frame.locator('#slow').click()
   await win.waitForTimeout(800)
+  check('the slow read runs on the server', (await running()) === 1)
   await frame.locator('#cancel').click()
   check('cancel stops a slow read', !!(await frameWhere(statusIs(/^CANCELLED/), 8000)))
+  let left = await running()
+  for (let i = 0; i < 20 && left > 0; i++) {
+    await win.waitForTimeout(150)
+    left = await running()
+  }
+  check('…and the statement is gone from pg_stat_activity', left === 0, `${left} still running`)
+  await admin.end()
 
   // Nothing leaves the frame.
   const blocked = await frame.evaluate(async (url) => {
