@@ -6,7 +6,7 @@
  */
 import { appendFileSync } from 'node:fs'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
-import { DatabaseService, useKnownHostsFile, type ConnectionConfig } from '@dbmastermind/core'
+import { DatabaseService, loadPluginTools, useKnownHostsFile, type ConnectionConfig, type PluginToolSource } from '@dbmastermind/core'
 import { createMcpServer } from 'dbmastermind-mcp'
 import { writeProposal } from './connection-proposals'
 import { askParent, guardMcpTransport, LiveConnections } from './mcp-live'
@@ -23,6 +23,10 @@ export interface McpChildConfig {
   knownHostsFile?: string
   /** Where proposed connections wait for the user (the running app watches it). */
   proposalsDir?: string
+  /** Folders of the plugins with AI tools that may run (read once here; which may be used is asked per request). */
+  pluginFolders?: string[]
+  appVersion?: string
+  language?: string
 }
 
 process.once('message', (config: McpChildConfig) => {
@@ -30,12 +34,23 @@ process.once('message', (config: McpChildConfig) => {
   void (async () => {
     const db = new DatabaseService()
     const live = new LiveConnections(config.connections, [], config.connections.length === 1 ? config.connections[0]!.id : undefined)
+    const sources: PluginToolSource[] = []
+    for (const folder of config.pluginFolders ?? []) {
+      try {
+        sources.push(await loadPluginTools(folder, { appVersion: config.appVersion }))
+      } catch (err) {
+        process.stderr.write(`DB Mastermind: a plugin's AI tools could not be loaded: ${(err as Error).message}\n`)
+      }
+    }
+    let allowedPlugins = new Set<string>()
     const current = askParent(
       (m) => process.send!(m),
       (listener) => {
         process.on('message', listener)
         return () => void process.off('message', listener)
       },
+      undefined,
+      (ids) => (allowedPlugins = new Set(ids)),
     )
     const server = createMcpServer({
       db,
@@ -43,6 +58,8 @@ process.once('message', (config: McpChildConfig) => {
       allowWrites: config.allowWrites,
       allowKnowledgeWrites: config.allowWrites,
       version: config.version,
+      plugins: () => sources.filter((s) => allowedPlugins.has(s.manifest.id)),
+      language: config.language,
       // Passwords from the user's password manager, fetched when an agent first uses the connection.
       prepareConnection: (c) => withCommandPassword(c),
       proposeConnection: config.proposalsDir ? async (p) => void (await writeProposal(config.proposalsDir!, p)) : undefined,

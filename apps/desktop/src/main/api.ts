@@ -91,6 +91,7 @@ import { parquetInsertBatches, readParquet } from './parquet'
 import { assertReachable, singleFlight } from './connect-guard'
 import { dismissProposal, listProposals } from './connection-proposals'
 import { notifyProposals, proposalsDir } from './proposals-watch'
+import { pluginApi } from './plugins'
 
 /** CSV separator: the user's choice, else semicolons in Czech (Excel there splits columns on them). */
 function csvDelimiter(): ',' | ';' {
@@ -215,6 +216,7 @@ function weakSecretsInfo() {
 }
 
 export const api: MastermindApi = {
+  ...pluginApi,
   async getAppInfo() {
     return {
       version: app.getVersion(),

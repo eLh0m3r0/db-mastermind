@@ -76,6 +76,6 @@ describe('readManagedConfig', () => {
     writeFileSync(paths[0]!, JSON.stringify(managed))
     expect(readManagedConfig(paths)?.info).toMatchObject({ connections: 2, policies: managed.policies })
     writeFileSync(paths[0]!, '{ broken')
-    expect(readManagedConfig(paths)?.info).toMatchObject({ policies: { allowAi: false, allowMcp: false }, error: expect.any(String) })
+    expect(readManagedConfig(paths)?.info).toMatchObject({ policies: { allowAi: false, allowMcp: false, allowPlugins: false }, error: expect.any(String) })
   })
 })

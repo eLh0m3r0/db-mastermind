@@ -107,8 +107,8 @@ A folder, or the same folder zipped as `<name>.dbmplugin`, with `plugin.json` at
 
 ## Installing, updating, removing
 
-`main/plugins.ts` owns the registry `<data>/plugins.json` and the folders `<data>/plugins/<id>/` (the unpacked
-package) and `<data>/plugin-data/<id>/` (its storage).
+`main/plugins/` (`registry.ts`) owns the registry `<data>/plugins.json` and the folders `<data>/plugins/<id>/` (the
+unpacked package) and `<data>/plugin-data/<id>/` (its storage).
 
 - **Settings → Plugins** lists installed plugins: name, version, author, description, what it may do (in words),
   where it came from, an enable switch, Remove. Two buttons: **Install plugin…** (a `.dbmplugin` file) and **Load
@@ -259,8 +259,9 @@ interface DbmFile { write(text: string): Promise<void>; close(): Promise<void>; 
 
 Rules main enforces:
 
-- **query**: `runScript(connection, sql, { readOnly: true, parameterValues, maxRows, signal })`, so everything in
-  the read-only guard applies (one statement that starts as a read, refused calls, the read-only transaction).
+- **query**: `runScript(connection, sql, { readOnly: true, parameterValues, maxRows, signal, timeoutMs })`, so
+  everything in the read-only guard applies (one statement that starts as a read, refused calls, the read-only
+  transaction); a text the splitter reads as more than one statement is refused before it gets there.
   `maxRows` defaults to 1,000 and is capped at 50,000 (`truncated` says when more existed). `timeoutMs` defaults to
   30,000 and is capped at 300,000; the app aborts the statement at the deadline (the guard's own 60 s limit is
   raised to the deadline for that call, never removed). At most 3 plugin statements run on one connection at a
@@ -277,14 +278,15 @@ Rules main enforces:
   plugin; `payload` at most 256 KB of JSON.
 - **copyText**: at most 16 MB.
 - **createFile**: the app's save dialog decides the path (the plugin only suggests a name, cleaned of path
-  separators); the plugin never learns it. Writes append UTF-8 text; a file is closed when its tab closes. At most
-  2 open files per tab.
+  separators); the plugin never learns it (it gets an opaque handle). Writes append UTF-8 text, at most 16 MB per
+  write; a file is closed when its tab closes. At most 2 open files per tab.
 - **askAssistant**: refused with `PERMISSION` when AI is off for the connection (`aiAccess`), and when the
   connection shares only its schema with AI (text from a plugin is row data as far as anyone can tell). Otherwise
   it opens the AI panel with the text in the input; nothing is sent until the user sends it.
 - **storage**: keys are `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`; a value is JSON of at most 1 MB; a plugin's local data
-  at most 32 MB. `local` lives in `<data>/plugin-data/<id>/<connection id>.json` and `…/plugin.json` (atomic
-  writes). `shared` is the connection's knowledge base, `plugins/<id>/<key>.json`, written pretty-printed with a
+  at most 32 MB. `local` lives in `<data>/plugin-data/<id>/connections/<hash of the connection id>.json` and
+  `…/plugin.json` (atomic writes; a hash, so no connection id — whatever characters an import or a team folder gives
+  it, or two ids that differ only by case — names another file). `shared` is the connection's knowledge base, `plugins/<id>/<key>.json`, written pretty-printed with a
   final newline and only when the text changes; contained on the real path and opened no-follow like every
   knowledge base file. A plugin must treat what it reads there as written by somebody else.
 - **state**: JSON of at most 256 KB, saved with the tab.
@@ -339,7 +341,7 @@ dbm.tools.register({
   40 statements, 5,000 rows per statement, a result of at most 100,000 characters (cut with a note saying how to
   ask for less). A fresh sandbox for every call: nothing is kept between calls or between connections.
 - The list of tools (names, descriptions, schemas) is read by running the file once with no database behind it and
-  cached by the package's hash.
+  cached by the hash of the plugin's id and the tools file's text (a development folder has no package hash).
 - A value that is not a string is returned as JSON. Errors go through `modelError`.
 - Tools are read-only (`readOnly: true`).
 

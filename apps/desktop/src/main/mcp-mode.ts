@@ -11,6 +11,7 @@ import { dataPath } from './storage'
 import { PROPOSALS_FOLDER } from './connection-proposals'
 import { getSettings, loadSettings } from './settings'
 import { invalidateTeam } from './team'
+import { pluginRegistry } from './plugins'
 
 export const isMcpMode = process.argv.includes('--mcp')
 
@@ -43,6 +44,8 @@ export async function runMcpMode(): Promise<void> {
   }
   const only = argValue('--connection')
   const settings = getSettings()
+  const plugins = pluginRegistry()
+  await plugins.load()
   const config: McpChildConfig = {
     connections: sharedWithAgents(only),
     allowWrites: settings.mcp.allowWrites,
@@ -50,6 +53,9 @@ export async function runMcpMode(): Promise<void> {
     historyFile: dataPath(MCP_HISTORY_FILE),
     knownHostsFile: dataPath('known-hosts.json'),
     proposalsDir: dataPath(PROPOSALS_FOLDER),
+    pluginFolders: plugins.toolSources().map((s) => plugins.get(s.manifest.id)!.root),
+    appVersion: app.getVersion(),
+    language: settings.language,
   }
   const child = fork(join(__dirname, 'mcp-server.js'), [], {
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
@@ -64,7 +70,10 @@ export async function runMcpMode(): Promise<void> {
     reading = reading.then(async () => {
       let answer: McpParentAnswer
       try {
-        answer = { type: 'connections', seq: m.seq, connections: await currentlyShared(only) }
+        const connections = await currentlyShared(only)
+        // Plugins switched off or removed in the app since, or refused by the organization now, are left out.
+        await plugins.load()
+        answer = { type: 'connections', seq: m.seq, connections, plugins: plugins.toolSources().map((s) => s.manifest.id) }
       } catch {
         answer = { type: 'connections', seq: m.seq, error: 'Could not read the saved permissions' }
       }

@@ -36,6 +36,11 @@ import type {
   TablePage,
   TableRef,
   TransactionState,
+  CellValue,
+  PluginConnectionInfo,
+  PluginErrorCode,
+  PluginManifest,
+  PluginWhen,
 } from '@dbmastermind/core'
 
 export type ThemePreference = 'system' | 'light' | 'dark'
@@ -86,13 +91,17 @@ export interface ManagedPolicies {
   allowMcpWrites?: boolean
   /** No check for new versions on GitHub. */
   disableUpdateCheck?: boolean
+  /** false: no plugin loads, and none can be installed. */
+  allowPlugins?: boolean
+  /** Only plugins with these ids may be installed or run. */
+  allowedPlugins?: string[]
 }
 
 export interface ManagedInfo {
   path: string
   policies: ManagedPolicies
   connections: number
-  /** The file couldn't be read; AI and MCP are off until it's fixed. */
+  /** The file couldn't be read; AI, MCP and plugins are off until it's fixed. */
   error?: string
 }
 
@@ -772,6 +781,23 @@ export interface MastermindApi {
   /** Connections agents proposed (MCP propose_connection) that wait for the user. */
   listConnectionProposals(): Promise<{ file: string; proposal: ConnectionProposal }[]>
   dismissConnectionProposal(file: string): Promise<void>
+
+  /** Installed plugins (docs/specs/plugins.md), in the app's language. */
+  listPlugins(): Promise<PluginListing>
+  /** The app's open dialog for a `.dbmplugin` file (or, `folder`, a plugin folder); null when cancelled. */
+  choosePluginSource(kind: 'file' | 'folder'): Promise<string | null>
+  /** Reads and checks a package or folder for the install dialog; nothing is written. */
+  inspectPlugin(path: string): Promise<PluginPackageInfo>
+  /** `sha256`: what the dialog showed (a file changed since is refused). A folder is used in place. */
+  installPlugin(path: string, sha256?: string): Promise<PluginInfo>
+  removePlugin(id: string, withData: boolean): Promise<void>
+  setPluginEnabled(id: string, enabled: boolean): Promise<void>
+  reloadPlugin(id: string): Promise<void>
+  /** Registers a plugin tab (again after a reload) and gives its frame's URL and context. */
+  pluginOpenTab(tab: { tabId: string; pluginId: string; viewId: string; connectionId: string; target?: PluginTarget; payload?: unknown; state?: unknown }): Promise<PluginTabOpened>
+  /** A call of a plugin frame, relayed as it came: main checks everything. */
+  pluginCall(tabId: string, method: string, args: unknown): Promise<PluginCallAnswer>
+  pluginCloseTab(tabId: string): Promise<void>
   /** The statements that took the most time (pg_stat_statements, performance_schema, Query stats, v$sqlstats). */
   topQueries(connectionId: string): Promise<TopQueries>
   /** Table and index sizes and indexes nothing used since the statistics started. */
@@ -950,6 +976,8 @@ export interface MainEvents {
   'copy:progress': CopyProgress & { runId: string }
   /** A file handed to the running app (double-click in the system, a second launch with a path). */
   'file:open': string
+  /** A plugin was installed, removed, switched on or off, or reloaded (its id). */
+  'plugins:changed': string
 }
 
 export type IpcResult<T> = { ok: true; value: T } | { ok: false; error: { message: string; code?: string; name?: string } }
@@ -1095,6 +1123,16 @@ export const API_METHODS = [
   'listConnectionProposals',
   'dismissConnectionProposal',
   'copyTables',
+  'listPlugins',
+  'choosePluginSource',
+  'inspectPlugin',
+  'installPlugin',
+  'removePlugin',
+  'setPluginEnabled',
+  'reloadPlugin',
+  'pluginOpenTab',
+  'pluginCall',
+  'pluginCloseTab',
 ] as const satisfies readonly (keyof MastermindApi)[]
 
 // Compile error if a method is added to MastermindApi but not to API_METHODS.
@@ -1109,3 +1147,75 @@ export interface MenuContext {
   /** A connection is selected (connected or not). */
   connection?: boolean
 }
+
+// ---- Plugins (docs/specs/plugins.md) ----
+
+export type PluginSourceKind = 'file' | 'folder' | 'managed'
+
+export interface PluginInfo {
+  id: string
+  name: string
+  version: string
+  author?: string
+  description?: string
+  homepage?: string
+  permissions: PluginManifest['permissions']
+  source: PluginSourceKind
+  /** 'folder': where it is loaded from. */
+  folder?: string
+  /** 'policy': the organization turned it (or every plugin) off; 'broken': its files can't be read. */
+  status: 'ok' | 'disabled' | 'policy' | 'broken'
+  problem?: string
+  views: { id: string; title: string; icon?: string; scope: 'connection' | 'table'; when?: PluginWhen }[]
+  actions: { id: string; title: string; on: 'connection' | 'table' | 'row'; view: string; when?: PluginWhen }[]
+  tools?: { prefix: string }
+}
+
+export interface PluginListing {
+  plugins: PluginInfo[]
+  /** The organization turned plugins off. */
+  turnedOff: boolean
+  /** Managed plugins that could not be installed. */
+  managedProblems: string[]
+}
+
+export interface PluginPackageInfo {
+  manifest: PluginManifest
+  sha256?: string
+  kind: 'file' | 'folder'
+  installed?: { version: string; source: PluginSourceKind }
+  change: 'new' | 'update' | 'downgrade' | 'same'
+  /** Why it can't be installed here (the organization's policy, a plugin the organization installed). */
+  refusal?: string
+}
+
+export type PluginTarget = { table?: { schema?: string; name: string }; row?: Record<string, CellValue> }
+
+export interface PluginTabContext {
+  apiVersion: 0
+  appVersion: string
+  plugin: { id: string; version: string }
+  view: { id: string }
+  connection: PluginConnectionInfo
+  target?: PluginTarget
+  matches: { schema?: string; name: string }[]
+  payload?: unknown
+  state?: unknown
+  language: string
+  platform: 'mac' | 'windows' | 'linux'
+}
+
+export type PluginTabOpened =
+  | { ok: true; url: string; title: string; context: PluginTabContext; sharedStorage: boolean }
+  | { ok: false; reason: 'not-installed' | 'disabled' | 'policy' | 'broken' | 'no-view' | 'no-connection'; message: string }
+
+export type PluginInstruction =
+  | { kind: 'title'; title: string }
+  | { kind: 'toast'; message: string; toastKind: 'info' | 'success' | 'error' }
+  | { kind: 'openQuery'; sql: string; title?: string }
+  | { kind: 'openTable'; schema?: string; name: string }
+  | { kind: 'openView'; viewId: string; title: string; payload?: unknown; beside: boolean }
+  | { kind: 'askAssistant'; text: string }
+  | { kind: 'state'; value: unknown }
+
+export type PluginCallAnswer = { ok: true; value?: unknown; instruction?: PluginInstruction } | { ok: false; error: { code: PluginErrorCode; message: string; position?: number } }

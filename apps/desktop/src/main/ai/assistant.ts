@@ -2,7 +2,7 @@ import { addHistory } from '../library'
 import { randomUUID } from 'node:crypto'
 import { app, BrowserWindow } from 'electron'
 import { jsonSchema, stepCountIs, streamText, tool, type ModelMessage, type TextStreamPart, type ToolSet } from 'ai'
-import { agentDatabase, buildSystemPrompt, DB_TOOLS, isReadOnlyScript, describeError, KnowledgeBase, loadSqlTools, type AgentDatabase, type ConnectionConfig, type EffectiveAiPermissions, type ToolContext } from '@dbmastermind/core'
+import { agentDatabase, buildSystemPrompt, DB_TOOLS, isReadOnlyScript, describeError, KnowledgeBase, loadSqlTools, pluginTools, type AgentDatabase, type ConnectionConfig, type EffectiveAiPermissions, type ToolContext } from '@dbmastermind/core'
 import { AiProblem, explainAiError } from './errors'
 import type { AiChatRequest, AiEvent } from '@shared/api'
 import { db, ensureConnected } from '../api'
@@ -14,6 +14,7 @@ import { getSettings } from '../settings'
 import { activeProvider } from './complete'
 import { runCli } from './cli'
 import { createModel } from './models'
+import { pluginRegistry } from '../plugins'
 
 const running = new Map<string, AbortController>()
 const approvals = new Map<string, { chatId: string; kind: 'sql' | 'file'; resolve: (approved: boolean) => void }>()
@@ -294,6 +295,16 @@ async function runChat(request: AiChatRequest): Promise<void> {
   const ctxNow = () => access.context(base, (allowData) => agentDatabase(db, { allowData }))
   const ctx = ctxNow()
   const gate = access.gate
+  // Plugins' AI tools (docs/specs/plugins.md): for this connection's driver, named after built-in and team tools.
+  const teamNames = (await loadSqlTools(ctx.knowledge, DB_TOOLS.map((t) => t.name))).tools.map((t) => t.name)
+  const pluginToolsNow = () =>
+    pluginTools(pluginRegistry().toolSources(), {
+      reserved: [...DB_TOOLS.map((t) => t.name), ...teamNames],
+      connection: { driver: config.driver, product: db.serverInfo(connectionId)?.product },
+      language: getSettings().language,
+    })
+  const plugin = await pluginToolsNow()
+  const pluginToolNames = new Set(plugin.tools.map((t) => t.name))
 
   if (ctx.writeSession) trackEditorSession(connectionId, ctx.writeSession)
 
@@ -318,7 +329,15 @@ async function runChat(request: AiChatRequest): Promise<void> {
               connections: access.mcpConnections(),
               confirmWrite: access.confirmWrite,
               writeSession: ctx.writeSession,
-              beforeTool: gate,
+              // Plugins' AI tools are asked about like team tools: before each call unless reads run without asking.
+              beforeTool: async (name, input) => {
+                const stop = await gate(name, input)
+                if (stop || settings.autoRunReadQueries || !pluginToolNames.has(name)) return stop
+                const ok = await askApproval(chatId, 'sql', `${name}(${JSON.stringify(input)})`, signal)
+                return ok ? undefined : 'The user declined to run this tool.'
+              },
+              plugins: () => pluginRegistry().toolSources(),
+              language: getSettings().language,
               version: app.getVersion(),
               onExecuted: (_id, o) => ctx.onExecuted?.(o),
             }))
@@ -366,6 +385,25 @@ async function runChat(request: AiChatRequest): Promise<void> {
         execute: async (input: Record<string, unknown>) => {
           const off = access.refusal()
           if (off) return off
+          if (!settings.autoRunReadQueries) {
+            const ok = await askApproval(chatId, 'sql', `${def.name}(${JSON.stringify(input)})`, signal)
+            if (!ok) return 'The user declined to run this tool.'
+          }
+          return def.run(ctxNow(), input)
+        },
+      })
+    }
+
+    for (const def of plugin.tools) {
+      if (tools[def.name]) continue
+      tools[def.name] = tool({
+        description: def.description,
+        inputSchema: jsonSchema<Record<string, unknown>>(def.inputSchema),
+        execute: async (input: Record<string, unknown>) => {
+          const off = access.refusal()
+          if (off) return off
+          // (Disabled, removed or refused by the organization since the chat started.)
+          if (!(await pluginToolsNow()).tools.some((t) => t.name === def.name)) return 'This plugin is no longer enabled, so its tool was not run.'
           if (!settings.autoRunReadQueries) {
             const ok = await askApproval(chatId, 'sql', `${def.name}(${JSON.stringify(input)})`, signal)
             if (!ok) return 'The user declined to run this tool.'

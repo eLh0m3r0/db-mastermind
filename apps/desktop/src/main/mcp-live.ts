@@ -99,14 +99,15 @@ export function guardMcpTransport(transport: Transport, live: LiveConnections, r
 
 /** Messages between the `--mcp` parent and this child after the start. */
 export type McpChildRequest = { type: 'refresh'; seq: number }
-export type McpParentAnswer = { type: 'connections'; seq: number; connections?: ConnectionConfig[]; error?: string }
+/** `plugins`: the ids of the plugins whose AI tools may be used right now. */
+export type McpParentAnswer = { type: 'connections'; seq: number; connections?: ConnectionConfig[]; plugins?: string[]; error?: string }
 
 /**
  * The connections agents may use right now, from the parent: it reads what the app saved (connections, settings, the
  * organization's managed configuration, the team folder) again for each request, so a permission changed in the app
  * after this server started applies to the next call.
  */
-export function askParent(send: (m: McpChildRequest) => void, on: (listener: (m: unknown) => void) => () => void, timeoutMs = 10_000): () => Promise<ConnectionConfig[]> {
+export function askParent(send: (m: McpChildRequest) => void, on: (listener: (m: unknown) => void) => () => void, timeoutMs = 10_000, onPlugins?: (ids: string[]) => void): () => Promise<ConnectionConfig[]> {
   let seq = 0
   return () =>
     new Promise((resolve, reject) => {
@@ -117,6 +118,8 @@ export function askParent(send: (m: McpChildRequest) => void, on: (listener: (m:
         if (answer?.type !== 'connections' || answer.seq !== mine) return
         clearTimeout(timer)
         off()
+        // (No list from the parent: no plugin tools until the next answer.)
+        onPlugins?.(Array.isArray(answer.plugins) ? answer.plugins : [])
         if (answer.connections) resolve(answer.connections)
         else reject(new Error(answer.error ?? 'No connections'))
       })

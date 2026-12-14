@@ -17,6 +17,8 @@ export interface ManagedConfig {
   /** Team folder everyone uses (network share, synced folder); users can't change it. */
   teamFolder?: string
   policies?: ManagedPolicies
+  /** Plugins installed for everybody at start; with `sha256`, a file that doesn't match is refused. */
+  plugins?: { path: string; sha256?: string }[]
 }
 
 export const MANAGED_FILE = 'dbmastermind-managed.json'
@@ -46,8 +48,9 @@ export function readManagedConfig(paths: string[]): { config: ManagedConfig; inf
     }
     return { config, info: { path, policies: config.policies ?? {}, connections: (config.connections ?? []).length } }
   } catch (err) {
-    // Fail closed: with an unreadable policy file, AI and MCP stay off rather than wide open.
-    return { config: { policies: { allowAi: false, allowMcp: false } }, info: { path, policies: { allowAi: false, allowMcp: false }, connections: 0, error: (err as Error).message } }
+    // Fail closed: with an unreadable policy file, AI, MCP and plugins stay off rather than wide open.
+    const policies: ManagedPolicies = { allowAi: false, allowMcp: false, allowPlugins: false }
+    return { config: { policies }, info: { path, policies, connections: 0, error: (err as Error).message } }
   }
 }
 

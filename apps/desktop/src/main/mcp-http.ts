@@ -12,6 +12,7 @@ import { guardMcpTransport, LiveConnections } from './mcp-live'
 import { writeProposal } from './connection-proposals'
 import { withCommandPassword } from './password-command'
 import { notifyProposals, proposalsDir } from './proposals-watch'
+import { pluginRegistry } from './plugins'
 
 let server: Server | undefined
 let running: { port: number; token: string } | undefined
@@ -58,6 +59,9 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     allowWrites: mcp.allowWrites,
     allowKnowledgeWrites: mcp.allowWrites,
     version: app.getVersion(),
+    // Asked at each listing and call: a plugin disabled or refused by policy since is gone at once.
+    plugins: () => pluginRegistry().toolSources(),
+    language: getSettings().language,
     prepareConnection: (c) => withCommandPassword(c),
     proposeConnection: async (p) => {
       await writeProposal(proposalsDir(), p)

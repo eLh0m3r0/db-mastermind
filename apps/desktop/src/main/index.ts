@@ -21,6 +21,8 @@ import { keepChosenSqlFilesIn } from './sql-files'
 import { keepChosenPathsIn, rememberChosenPath } from './chosen-paths'
 import { settleTransactionsBeforeQuit } from './transactions'
 import { explainMissingSandbox } from './linux-sandbox'
+import { ipcSender, registerPluginScheme, startPlugins } from './plugins'
+import { ensureConnected } from './api'
 
 configureDataDir()
 explainMissingSandbox()
@@ -115,7 +117,9 @@ function createWindow() {
   mainWindow.on('closed', () => (mainWindow = null))
 
   // Links open in the browser, never inside the app.
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+  mainWindow.webContents.setWindowOpenHandler(({ url, referrer }) => {
+    // (A plugin frame has no allow-popups; should one ask anyway, nothing opens.)
+    if (/^dbm-plugin:/i.test(referrer.url)) return { action: 'deny' }
     if (/^https?:\/\//.test(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
@@ -146,11 +150,13 @@ function startApp() {
   keepChosenPathsIn(dataPath('chosen-paths.json'))
   // A drop: the preload resolved the path from the dropped File itself (a page can't make up a File with a path).
   ipcMain.on('file:dropped', (_e, path: unknown) => typeof path === 'string' && rememberChosenPath(path))
-  ipcMain.handle(API_CHANNEL, async (_event, method: keyof MastermindApi, args: unknown[]): Promise<IpcResult<unknown>> => {
+  ipcMain.handle(API_CHANNEL, async (event, method: keyof MastermindApi, args: unknown[]): Promise<IpcResult<unknown>> => {
+    // Only the app's own page has the preload; a call from any frame inside it (a plugin's) is refused.
+    if (!event.senderFrame || event.senderFrame.parent !== null) return { ok: false, error: { message: 'Not allowed from this frame' } }
     const fn = api[method] as ((...a: unknown[]) => Promise<unknown>) | undefined
     if (typeof fn !== 'function') return { ok: false, error: { message: `Unknown method ${String(method)}` } }
     try {
-      return { ok: true, value: await fn(...args) }
+      return { ok: true, value: await ipcSender.run(event.sender.id, () => fn(...(Array.isArray(args) ? args : []))) }
     } catch (err) {
       return { ok: false, error: { ...describeError(err), name: err instanceof Error ? err.name : undefined } }
     }
@@ -191,6 +197,8 @@ function startApp() {
     await loadConnections()
     watchTeamFolder()
     void watchProposals()
+    // Before the window: its restored plugin tabs ask for their plugins at once.
+    await startPlugins({ db, ensureConnected }).catch((err: unknown) => console.error('Plugins could not start:', err))
     buildMenu()
     createWindow()
     void applyMcpHttp()
@@ -247,4 +255,7 @@ function startApp() {
 }
 
 if (isMcpMode) void runMcpMode()
-else startApp()
+else {
+  registerPluginScheme()
+  startApp()
+}

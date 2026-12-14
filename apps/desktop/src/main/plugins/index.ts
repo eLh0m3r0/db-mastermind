@@ -1,0 +1,215 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { app, BrowserWindow, clipboard, dialog, protocol, session, type WebContents, type WebFrameMain } from 'electron'
+import { KnowledgeBase, localizedManifest } from '@dbmastermind/core'
+import type { PluginInfo, PluginListing, PluginPackageInfo } from '../../shared/api'
+import sdkJs from '../../../../../packages/plugin-sdk/sdk.js?raw'
+import themeCss from '../../../../../packages/plugin-sdk/theme.css?raw'
+import dbmTypes from '../../../../../packages/plugin-sdk/dbm.d.ts?raw'
+import { PluginCalls, type OpenPluginTab } from './calls'
+import { PLUGIN_SCHEME, pluginResponse, type SdkFiles } from './protocol'
+import { PluginRegistry, PluginRefusedError, type LoadedPlugin, type PluginPolicy } from './registry'
+import { frameNavigationAllowed, requestAllowed, type FrameLike } from './requests'
+import { managedConfig } from '../managed'
+import { getConnection } from '../connections'
+import { getSettings } from '../settings'
+import { aiAccess } from '../ai-access'
+import { checkChosenPath, rememberChosenPath } from '../chosen-paths'
+import { dataPath } from '../storage'
+
+/**
+ * Plugins in the app (docs/specs/plugins.md): the registry, the `dbm-plugin:` scheme, the walls around plugin frames
+ * and the calls their tabs make. What decides lives in the electron-free modules beside this one.
+ */
+
+const SDK: SdkFiles = { 'sdk.js': sdkJs, 'theme.css': themeCss, 'dbm.d.ts': dbmTypes }
+
+/** Must run before the app is ready (Electron's rule for privileged schemes). */
+export function registerPluginScheme(): void {
+  protocol.registerSchemesAsPrivileged([{ scheme: PLUGIN_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }])
+}
+
+/** The organization's policy, read at every use (never kept). */
+export function pluginPolicy(): PluginPolicy {
+  const p = managedConfig()?.policies
+  return { allowPlugins: p?.allowPlugins !== false, ...(Array.isArray(p?.allowedPlugins) ? { allowedPlugins: p.allowedPlugins.filter((x): x is string => typeof x === 'string') } : {}) }
+}
+
+let registry: PluginRegistry | undefined
+let managedProblems: string[] = []
+
+export function pluginRegistry(): PluginRegistry {
+  registry ??= new PluginRegistry({ dataDir: dataPath(), appVersion: app.getVersion(), policy: pluginPolicy, watchFolders: !process.argv.includes('--mcp') })
+  return registry
+}
+
+/** The window whose IPC call is being answered (set by the dispatcher in index.ts). */
+export const ipcSender = new AsyncLocalStorage<number>()
+
+function sender(): number {
+  const id = ipcSender.getStore()
+  if (id === undefined) throw new Error('Not called from a window')
+  return id
+}
+
+function knowledgeOf(connectionId: string): KnowledgeBase | undefined {
+  try {
+    const path = getConnection(connectionId).knowledgeBasePath
+    return path ? new KnowledgeBase(path) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+let calls: PluginCalls | undefined
+
+function pluginCalls(deps: { db: import('@dbmastermind/core').DatabaseService; ensureConnected: (id: string) => Promise<void> }): PluginCalls {
+  calls ??= new PluginCalls({
+    registry: pluginRegistry(),
+    appVersion: app.getVersion(),
+    platform: process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'windows' : 'linux',
+    language: () => getSettings().language ?? 'en',
+    connection: (id) => getConnection(id),
+    serverInfo: (id) => deps.db.serverInfo(id),
+    isOpen: (id) => deps.db.isOpen(id),
+    ensureConnected: deps.ensureConnected,
+    runScript: (id, sql, options) => deps.db.runScript(id, sql, options),
+    schema: (id, refresh) => deps.db.schema(id, refresh),
+    knowledge: knowledgeOf,
+    assistantAllowed: (config) => {
+      const access = aiAccess(config).access
+      return access === 'read' || access === 'write'
+    },
+    async saveDialog(suggestedName) {
+      const window = BrowserWindow.getFocusedWindow()
+      const options = { title: suggestedName, defaultPath: suggestedName }
+      const r = window ? await dialog.showSaveDialog(window, options) : await dialog.showSaveDialog(options)
+      return r.canceled || !r.filePath ? null : r.filePath
+    },
+    copyText: (text) => clipboard.writeText(text),
+  })
+  return calls
+}
+
+let started = false
+
+/** After 'ready': loads the registry, installs the organization's plugins, serves the scheme and walls the frames. */
+export async function startPlugins(deps: { db: import('@dbmastermind/core').DatabaseService; ensureConnected: (id: string) => Promise<void> }): Promise<void> {
+  if (started) return
+  started = true
+  const reg = pluginRegistry()
+  await reg.load()
+  const managed = managedConfig()?.plugins
+  if (Array.isArray(managed) && pluginPolicy().allowPlugins) managedProblems = await reg.syncManaged(managed)
+  pluginCalls(deps)
+  protocol.handle(PLUGIN_SCHEME, (request) => pluginResponse(reg, SDK, request.url, request.method))
+  reg.onChange((id) => {
+    for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('plugins:changed', id)
+  })
+
+  const devServer = !app.isPackaged && process.env.ELECTRON_RENDERER_URL ? new URL(process.env.ELECTRON_RENDERER_URL).origin : undefined
+  const appWindows = new Set<number>()
+  session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+    // Requests of the main process (updates, net) and of other web contents are not a frame's.
+    if (details.webContentsId === undefined || !appWindows.has(details.webContentsId)) return callback({})
+    const ok = requestAllowed({ url: details.url, resourceType: details.resourceType, frame: details.frame ? frameLike(details.frame) : null }, devServer)
+    callback(ok ? {} : { cancel: true })
+  })
+  app.on('web-contents-created', (_e, contents) => watchContents(contents, appWindows))
+  for (const w of BrowserWindow.getAllWindows()) watchContents(w.webContents, appWindows)
+}
+
+function frameLike(frame: WebFrameMain): FrameLike {
+  return { url: frame.url, parent: frame.parent ? frameLike(frame.parent) : null }
+}
+
+function watchContents(contents: WebContents, appWindows: Set<number>) {
+  if (contents.getType() !== 'window' || appWindows.has(contents.id)) return
+  const id = contents.id
+  appWindows.add(id)
+  contents.on('will-frame-navigate', (event) => {
+    if (event.isMainFrame || !event.frame) return
+    if (!frameNavigationAllowed(frameLike(event.frame), event.url)) event.preventDefault()
+  })
+  // The page reloaded or went away: its plugin tabs (and their statements and files) with it.
+  contents.on('did-start-navigation', (event) => {
+    if (event.isMainFrame && !event.isSameDocument) calls?.closeTabsOf(id)
+  })
+  contents.once('destroyed', () => {
+    calls?.closeTabsOf(id)
+    appWindows.delete(id)
+  })
+}
+
+function info(p: LoadedPlugin): PluginInfo {
+  const reg = pluginRegistry()
+  const m = p.manifest ? localizedManifest(p.manifest, getSettings().language ?? 'en') : undefined
+  return {
+    id: p.record.id,
+    name: m?.name ?? p.record.id,
+    version: m?.version ?? '',
+    ...(m?.author ? { author: m.author } : {}),
+    ...(m?.description ? { description: m.description } : {}),
+    ...(m?.homepage ? { homepage: m.homepage } : {}),
+    permissions: m?.permissions ?? [],
+    source: p.record.source,
+    ...(p.record.folder ? { folder: p.record.folder } : {}),
+    status: reg.status(p.record.id) ?? 'broken',
+    ...(p.problem ? { problem: p.problem } : {}),
+    views: (m?.contributes.views ?? []).map((v) => ({ id: v.id, title: v.title, ...(v.icon ? { icon: v.icon } : {}), scope: v.scope, ...(v.when ? { when: v.when } : {}) })),
+    actions: (m?.contributes.actions ?? []).map((a) => ({ id: a.id, title: a.title, on: a.on, view: a.view, ...(a.when ? { when: a.when } : {}) })),
+    ...(m?.contributes.tools ? { tools: { prefix: m.contributes.tools.prefix } } : {}),
+  }
+}
+
+export const pluginApi = {
+  async listPlugins(): Promise<PluginListing> {
+    return { plugins: pluginRegistry().list().map(info), turnedOff: !pluginPolicy().allowPlugins, managedProblems }
+  },
+  async choosePluginSource(kind: 'file' | 'folder'): Promise<string | null> {
+    const window = BrowserWindow.getFocusedWindow()
+    const options: Electron.OpenDialogOptions =
+      kind === 'folder'
+        ? { title: 'Load plugin from folder', properties: ['openDirectory'] }
+        : { title: 'Install plugin', properties: ['openFile'], filters: [{ name: 'DB Mastermind plugin', extensions: ['dbmplugin'] }] }
+    const r = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
+    const path = r.canceled ? undefined : r.filePaths[0]
+    if (!path) return null
+    rememberChosenPath(path)
+    return path
+  },
+  async inspectPlugin(path: string): Promise<PluginPackageInfo> {
+    const summary = await pluginRegistry().inspect(checkChosenPath(path))
+    const reg = pluginRegistry()
+    const refusal = reg.policyRefusal(summary.manifest.id) ?? (summary.installed?.source === 'managed' ? 'This plugin is installed by your organization.' : undefined)
+    return { ...summary, manifest: localizedManifest(summary.manifest, getSettings().language ?? 'en'), ...(refusal ? { refusal } : {}) }
+  },
+  async installPlugin(path: string, sha256?: string): Promise<PluginInfo> {
+    const chosen = checkChosenPath(path)
+    const reg = pluginRegistry()
+    const { lstat } = await import('node:fs/promises')
+    const loaded = (await lstat(chosen)).isDirectory() ? await reg.installFolder(chosen) : await reg.installFile(chosen, sha256)
+    return info(loaded)
+  },
+  async removePlugin(id: string, withData: boolean): Promise<void> {
+    await pluginRegistry().remove(String(id), !!withData)
+  },
+  async setPluginEnabled(id: string, enabled: boolean): Promise<void> {
+    pluginRegistry().setEnabled(String(id), !!enabled)
+  },
+  async reloadPlugin(id: string): Promise<void> {
+    const loaded = await pluginRegistry().reload(String(id))
+    if (!loaded) throw new PluginRefusedError('This plugin is not installed.')
+  },
+  async pluginOpenTab(tab: Omit<OpenPluginTab, 'owner'>) {
+    if (!calls) throw new Error('Plugins are not ready yet')
+    const reg = pluginRegistry()
+    return calls.openTab({ ...tab, owner: sender() }, (id) => reg.status(id))
+  },
+  async pluginCall(tabId: string, method: string, args: unknown) {
+    if (!calls) return { ok: false as const, error: { code: 'UNKNOWN' as const, message: 'Plugins are not ready yet.' } }
+    return calls.call(sender(), tabId, method, args)
+  },
+  async pluginCloseTab(tabId: string): Promise<void> {
+    calls?.closeTabOf(sender(), String(tabId))
+  },
+}
