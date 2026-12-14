@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { DatabaseService } from '../src/index.js'
+import { createDriver, DatabaseService, type DatabaseDriver } from '../src/index.js'
 import { engines, skip } from './fixtures.js'
 
 /**
@@ -108,6 +108,55 @@ describe.skipIf(skip.has('postgres'))('PostgreSQL sessions', () => {
     expect(again?.messages).toBeUndefined()
     await db.releaseSession(id, 'listen-tab')
   })
+
+  it('short-lived sessions (guarded reads, scripts) leave no error listener behind on the pool’s clients', async () => {
+    // The driver itself, to look at its pool: pg.Pool keeps its clients in _clients.
+    let driver: DatabaseDriver | undefined
+    const own = new DatabaseService((config) => (driver = createDriver(config)))
+    const ownId = 'pg-listeners'
+    const warnings: Error[] = []
+    const onWarning = (w: Error) => void (w.name === 'MaxListenersExceededWarning' && warnings.push(w))
+    const crashes: unknown[] = []
+    const onCrash = (err: unknown) => void crashes.push(err)
+    process.on('warning', onWarning)
+    process.on('uncaughtException', onCrash)
+    type Client = { listenerCount(event: string): number; processID: number }
+    const clients = () => ((driver as unknown as { pool: { _clients: Client[] } }).pool._clients ?? [])
+    const most = () => Math.max(0, ...clients().map((c) => c.listenerCount('error')))
+    try {
+      await own.connect({ ...pg.config, id: ownId })
+      const [first] = await own.runScript(ownId, 'SELECT 1', { readOnly: true })
+      expect(first?.error).toBeUndefined()
+      const baseline = most()
+      expect(baseline).toBeGreaterThan(0)
+      // Every plugin query, AI tool call and dashboard tile is a guarded read (a readonly- session on a pool client).
+      for (let i = 0; i < 40; i++) expect((await own.runScript(ownId, `SELECT ${i}`, { readOnly: true }))[0]?.error).toBeUndefined()
+      // A script without a session runs on a script- session borrowed from the pool.
+      for (let i = 0; i < 40; i++) expect((await own.runScript(ownId, `SELECT ${i}; SELECT ${i + 1}`)).every((o) => !o.error)).toBe(true)
+      expect(most()).toBe(baseline)
+
+      // A short-lived session whose connection the server kills: no crash, and its listener goes with it.
+      const session = 'copy-killed'
+      const pid = String((await own.runScript(ownId, 'SELECT pg_backend_pid()', { session }))[0]!.results![0]!.rows[0]![0])
+      const victim = clients().find((c) => String(c.processID) === pid)!
+      // Checked out: the pool's idle listener is off, checkout()'s own and the session's are on.
+      expect(victim.listenerCount('error')).toBe(baseline)
+      expect((await db.runScript(id, `SELECT pg_terminate_backend(${Number(pid)})`))[0]?.error).toBeUndefined()
+      await new Promise((r) => setTimeout(r, 1000))
+      // Released as dead: the pool put its idle listener back, the session's is gone, checkout()'s stays.
+      expect(victim.listenerCount('error')).toBe(baseline)
+      expect(clients()).not.toContain(victim)
+      expect((await own.runScript(ownId, 'SELECT 1', { session }))[0]?.error).toBeUndefined()
+      await own.releaseSession(ownId, session)
+      expect(most()).toBe(baseline)
+      expect(crashes).toEqual([])
+      expect(warnings.map((w) => w.message)).toEqual([])
+    } finally {
+      process.off('warning', onWarning)
+      process.off('uncaughtException', onCrash)
+      await own.disconnect(ownId).catch(() => {})
+    }
+  }, 60_000)
 
   it('a type created after connecting has its name in results', async () => {
     await db.runScript(id, "DROP TYPE IF EXISTS dbm_mood_later; CREATE TYPE dbm_mood_later AS ENUM ('ok', 'meh')")

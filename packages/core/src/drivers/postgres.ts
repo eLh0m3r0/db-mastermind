@@ -104,7 +104,10 @@ export class PostgresDriver implements DatabaseDriver {
 
   async close(): Promise<void> {
     // Sticky session clients are checked out; pool.end() would wait for them forever.
-    for (const client of this.sessions.values()) client.release(true)
+    for (const client of this.sessions.values()) {
+      this.forgetSessionListener(client)
+      client.release(true)
+    }
     this.sessions.clear()
     await this.pool?.end()
     this.pool = undefined
@@ -119,6 +122,19 @@ export class PostgresDriver implements DatabaseDriver {
   }
 
   private sessions = new Map<string, pg.PoolClient>()
+  /**
+   * The 'error' listener a session put on its client. A short-lived session's client goes back to the pool and is lent
+   * again: its listener must go when the client stops being the session's, or each borrowing adds one more (Node's
+   * MaxListenersExceededWarning after ten). The pool client keeps checkout()'s own listener throughout.
+   */
+  private sessionListeners = new WeakMap<pg.PoolClient, () => void>()
+
+  private forgetSessionListener(client: pg.PoolClient): void {
+    const listener = this.sessionListeners.get(client)
+    if (!listener) return
+    client.off('error', listener)
+    this.sessionListeners.delete(client)
+  }
   private transactions = new SessionTransactions()
 
   /**
@@ -194,12 +210,15 @@ export class PostgresDriver implements DatabaseDriver {
       if (!opening) {
         opening = (async () => {
           const c = isShortLivedSession(session) ? await this.checkout() : await this.sessionClient()
-          c.on('error', () => {
+          const onError = () => {
+            this.forgetSessionListener(c)
             if (this.sessions.get(session) !== c) return
             this.sessions.delete(session)
             this.transactions.dropped(session)
             c.release(true)
-          })
+          }
+          c.on('error', onError)
+          this.sessionListeners.set(c, onError)
           this.sessions.set(session, c)
           return c
         })().finally(() => this.opening.delete(session))
@@ -214,6 +233,7 @@ export class PostgresDriver implements DatabaseDriver {
         // The session's transaction is gone with its connection; the next statement starts on a new one.
         if (isConnectionLost(err) && this.sessions.get(session) === c) {
           this.sessions.delete(session)
+          this.forgetSessionListener(c)
           c.release(true)
         }
       },
@@ -247,6 +267,7 @@ export class PostgresDriver implements DatabaseDriver {
     this.sessions.delete(session)
     if (!client) return
     await client.query('ROLLBACK').catch(() => {})
+    this.forgetSessionListener(client)
     client.release()
   }
 

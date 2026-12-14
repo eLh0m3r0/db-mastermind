@@ -152,7 +152,10 @@ export class MysqlDriver implements DatabaseDriver {
   }
 
   async close(): Promise<void> {
-    for (const conn of this.sessions.values()) conn.release()
+    for (const conn of this.sessions.values()) {
+      this.forgetSessionListener(conn)
+      conn.release()
+    }
     this.sessions.clear()
     await this.pool?.end()
     this.pool = undefined
@@ -187,13 +190,16 @@ export class MysqlDriver implements DatabaseDriver {
         opening = (async () => {
           // Sessions core opens and releases within one call borrow from the bounded pool.
           const c = isShortLivedSession(session) || !this.sessionPool ? await this.activePool.getConnection() : await this.sessionPool.getConnection()
-          ;(c.connection as unknown as CallbackConnection).on('error', () => {
+          const onError = () => {
+            this.forgetSessionListener(c)
             if (this.sessions.get(session) !== c) return
             this.sessions.delete(session)
             this.serverInTransaction.delete(session)
             this.transactions.dropped(session)
             c.destroy()
-          })
+          }
+          ;(c.connection as unknown as CallbackConnection).on('error', onError)
+          this.sessionListeners.set(c, onError)
           // A new connection has no transaction, whatever the last one's OK packet said.
           this.serverInTransaction.delete(session)
           this.sessions.set(session, c)
@@ -207,6 +213,20 @@ export class MysqlDriver implements DatabaseDriver {
   }
 
   private opening = new Map<string, Promise<PoolConnection>>()
+
+  /**
+   * The 'error' listener a session put on its connection. A script-/copy-/explain- session's connection goes back to
+   * the pool and is lent again: the listener goes with the session, or each borrowing adds one more (Node's
+   * MaxListenersExceededWarning after ten). mysql2's pool connection keeps its own listener.
+   */
+  private sessionListeners = new WeakMap<PoolConnection, () => void>()
+
+  private forgetSessionListener(conn: PoolConnection): void {
+    const listener = this.sessionListeners.get(conn)
+    if (!listener) return
+    ;(conn.connection as unknown as CallbackConnection).off('error', listener)
+    this.sessionListeners.delete(conn)
+  }
 
   /**
    * SERVER_STATUS_IN_TRANS from the server's last OK packet per session: it follows implicit commits (DDL, LOCK
@@ -230,6 +250,7 @@ export class MysqlDriver implements DatabaseDriver {
     this.sessions.delete(session)
     if (!conn) return
     await conn.query('ROLLBACK').catch(() => {})
+    this.forgetSessionListener(conn)
     // A tab's connection carries its variables, SET options and temporary tables: closed, never lent to the next tab.
     // A guarded run's connection is closed too: named locks (GET_LOCK) and session state go with it.
     if (/^readonly-/.test(session)) conn.destroy()
@@ -276,6 +297,7 @@ export class MysqlDriver implements DatabaseDriver {
       if ((err as { fatal?: boolean }).fatal) {
         const conn = this.sessions.get(session)
         this.sessions.delete(session)
+        if (conn) this.forgetSessionListener(conn)
         conn?.destroy()
         this.serverInTransaction.delete(session)
         const open = this.transactions.isOpen(session)
