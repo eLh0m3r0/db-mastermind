@@ -1,4 +1,4 @@
-import { FolderOpen, Puzzle, RefreshCw, Trash2 } from 'lucide-react'
+import { FolderOpen, Package, Puzzle, RefreshCw, Trash2 } from 'lucide-react'
 import type { PluginInfo } from '@shared/api'
 import { Button } from '@/components/ui/Button'
 import { Checkbox } from '@/components/ui/Input'
@@ -91,6 +91,20 @@ function PluginRow({ plugin: p }: { plugin: PluginInfo }) {
           {p.source === 'folder' && (
             <Button size="xs" icon={<RefreshCw size={12} />} onClick={() => void act(() => api.reloadPlugin(p.id))}>
               {t('Reload')}
+            </Button>
+          )}
+          {p.source === 'folder' && (
+            <Button
+              size="xs"
+              icon={<Package size={12} />}
+              onClick={() =>
+                void api.packPlugin(p.id).then(
+                  (r) => r && toast({ kind: 'success', message: t('Packed {name}', { name: p.name }), detail: r.path }),
+                  (err: unknown) => toast({ kind: 'error', message: t('The plugin could not be packed'), detail: errorMessage(err) }),
+                )
+              }
+            >
+              {t('Pack…')}
             </Button>
           )}
           {!managed && (

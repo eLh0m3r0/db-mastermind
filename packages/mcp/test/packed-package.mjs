@@ -151,6 +151,18 @@ const rows = sh(`npx --no-install dbm query --url ${quote(url)} ${quote('SELECT 
 if (!/^name\r?\nAlice\r?\nBob\r?\nCarol\b/.test(rows)) fail(`dbm query printed:\n${rows}`)
 console.log(`dbm query printed ${rows.trim().split(/\r?\n/).length - 1} rows`)
 
+// A plugin written here (no file of the repository's): check runs its tools file in the bundled sandbox, pack reads back.
+const plugin = join(work, 'plugin')
+mkdirSync(plugin, { recursive: true })
+writeFileSync(join(plugin, 'plugin.json'), JSON.stringify({ id: 'test.packed', name: 'Packed test', version: '1.0.0', apiVersion: 0, permissions: ['read', 'ai-tools'], contributes: { tools: { entry: 'tools.js', prefix: 'packed' } } }))
+writeFileSync(join(plugin, 'tools.js'), "dbm.tools.register({ name: 'hello', description: 'Says hello.', run: () => 'hello' })\n")
+const checked = sh(`npx --no-install dbm plugin check ${quote(plugin)}`, app)
+if (!/AI tool packed_hello: Says hello\./.test(checked) || !/^OK$/m.test(checked)) fail(`dbm plugin check printed:\n${checked}`)
+const packedFile = join(work, 'packed.dbmplugin')
+sh(`npx --no-install dbm plugin pack ${quote(plugin)} --out ${quote(packedFile)}`, app)
+if (!/^OK$/m.test(sh(`npx --no-install dbm plugin check ${quote(packedFile)}`, app))) fail('the packed plugin did not check')
+console.log('dbm plugin check ran the tools file; dbm plugin pack read back')
+
 clearTimeout(deadline)
 if (!process.env.DBM_KEEP && !args[0]) rmSync(work, { recursive: true, force: true })
 console.log('PACKED PACKAGE OK')

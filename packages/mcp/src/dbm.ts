@@ -1,6 +1,9 @@
 import { createWriteStream, readFileSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import {
   buildDataDictionary,
+  checkPlugin,
+  packPluginFolder,
   cellToText,
   checkModel,
   CODE_FORMATS,
@@ -34,6 +37,8 @@ Usage:
   dbm diff       model.dbml --url <url> [--out migration.sql] [--drop-extra] [--allow-writes]
   dbm export     model.dbml --format prisma|drizzle|sqlalchemy|typescript [--database mysql] [--out file]
   dbm export     --url <url> --format prisma|drizzle|sqlalchemy|typescript [--schema s] [--out file]
+  dbm plugin check <folder or .dbmplugin>
+  dbm plugin pack  <folder> [--out file.dbmplugin]
 
 Connections:
   --url <url>          postgres://…, mysql://…, sqlserver://…, sqlite:///path, JDBC or ADO.NET; \${ENV_VAR} is expanded
@@ -46,6 +51,10 @@ Exit codes:
   0  done (diff: the database matches the model; check: no problems)
   1  error (check: problems found)
   2  diff: the database differs from the model (the migration is printed)
+
+plugin check reads a plugin as the app installs it (every check of a package) and lists what it contributes and
+the AI tools its tools file registers (run in the same sandbox as in the app). plugin pack makes a .dbmplugin of a
+folder (default name <id>-<version>.dbmplugin) and reads it back before writing it.
 
 export writes code for the model's tables: a Prisma schema, a Drizzle schema, SQLAlchemy models or TypeScript
 types. The database is the connection's, or for a .dbml file the one its Project block names (database_type),
@@ -374,6 +383,34 @@ async function exportModel(o: Options, db: DatabaseService, io: DbmIo): Promise<
   return 0
 }
 
+async function plugin(o: Options, io: DbmIo): Promise<number> {
+  const [sub, path] = o.positional
+  if (!path || (sub !== 'check' && sub !== 'pack')) throw new Error('Usage: dbm plugin check <folder or .dbmplugin> | dbm plugin pack <folder> [--out file]')
+  if (sub === 'pack') {
+    const { bytes, manifest, sha256 } = await packPluginFolder(path)
+    const target = o.out ?? `${manifest.id}-${manifest.version}.dbmplugin`
+    writeFileSync(target, bytes)
+    io.stderr(`${manifest.name} ${manifest.version} → ${resolve(target)} (${(bytes.length / 1024).toFixed(1)} KB)\nsha256 ${sha256}\n`)
+    return 0
+  }
+  const r = await checkPlugin(path)
+  const lines: string[] = []
+  if (r.manifest) {
+    const m = r.manifest
+    lines.push(`${m.name} ${m.version} (${m.id}), API version ${m.apiVersion}`)
+    lines.push(`Permissions: ${m.permissions.length ? m.permissions.join(', ') : 'none'}`)
+    lines.push(`${r.files} files, ${Math.round(r.bytes / 1024)} KB${r.sha256 ? `, sha256 ${r.sha256}` : ''}`)
+    for (const v of m.contributes.views) lines.push(`View ${v.id}: "${v.title}" (${v.scope}) → ${v.entry}${v.when ? ` when ${JSON.stringify(v.when)}` : ''}`)
+    for (const a of m.contributes.actions) lines.push(`Action ${a.id}: "${a.title}" on ${a.on} → view ${a.view}`)
+    for (const t of r.tools) lines.push(`AI tool ${t.name}: ${t.description}`)
+  }
+  for (const p of r.problems) lines.push(`Problem: ${p}`)
+  for (const w of r.warnings) lines.push(`Warning: ${w}`)
+  lines.push(r.ok ? 'OK' : r.problems.length ? 'The plugin can’t be installed.' : 'The plugin installs, with the warnings above.')
+  await io.stdout(`${lines.join('\n')}\n`)
+  return r.ok ? 0 : 1
+}
+
 /** Runs one dbm command; returns the exit code. Never throws: errors go to stderr with exit code 1. */
 export async function runDbm(argv: string[], io: DbmIo, db = new DatabaseService()): Promise<number> {
   try {
@@ -389,6 +426,8 @@ export async function runDbm(argv: string[], io: DbmIo, db = new DatabaseService
         return await diff(o, db, io)
       case 'export':
         return await exportModel(o, db, io)
+      case 'plugin':
+        return await plugin(o, io)
       case '':
       case 'help':
       case '-h':
@@ -396,7 +435,7 @@ export async function runDbm(argv: string[], io: DbmIo, db = new DatabaseService
         io.stdout(DBM_HELP)
         return o.command ? 0 : 1
       default:
-        throw new Error(`Unknown command ${o.command}. Commands: query, dictionary, check, diff, export`)
+        throw new Error(`Unknown command ${o.command}. Commands: query, dictionary, check, diff, export, plugin`)
     }
   } catch (err) {
     io.stderr(`dbm: ${describeError(err).message}\n`)

@@ -1,6 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { app, BrowserWindow, clipboard, dialog, protocol, session, webContents, type WebContents, type WebFrameMain } from 'electron'
-import { KnowledgeBase, localizedManifest } from '@dbmastermind/core'
+import { writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
+import { KnowledgeBase, localizedManifest, packPluginFolder } from '@dbmastermind/core'
 import type { PluginInfo, PluginListing, PluginPackageInfo } from '../../shared/api'
 import sdkJs from '../../../../../packages/plugin-sdk/sdk.js?raw'
 import themeCss from '../../../../../packages/plugin-sdk/theme.css?raw'
@@ -117,15 +119,43 @@ export async function startPlugins(deps: { db: import('@dbmastermind/core').Data
   })
 
   const devServer = !app.isPackaged && process.env.ELECTRON_RENDERER_URL ? new URL(process.env.ELECTRON_RENDERER_URL).origin : undefined
+  await closeTheNetwork(devServer)
   const appWindows = new Set<number>()
+  const debug = !!process.env.DBM_DEBUG
   session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
-    // Requests of the main process (updates, net) and of other web contents are not a frame's.
-    if (details.webContentsId === undefined || !appWindows.has(details.webContentsId)) return callback({})
-    const ok = requestAllowed({ url: details.url, resourceType: details.resourceType, frame: details.frame ? frameLike(details.frame) : null }, devServer)
+    const log = (allowed: boolean) =>
+      debug && !/^(file|devtools|chrome-extension):/.test(details.url) && console.log(`[dbm] request ${JSON.stringify({ allowed, url: details.url.slice(0, 200), resourceType: details.resourceType, webContentsId: details.webContentsId ?? null, frame: details.frame?.url ?? null, referrer: details.referrer })}`)
+    // Other web contents (DevTools) are not the app's windows. A request with no web contents at all is held to the rule
+    // for a frame Electron doesn't know (only the app's own schemes): the main process never uses this session for
+    // the network (Node's fetch; the updater has a session of its own), so such a request can only be a page's.
+    if (details.webContentsId !== undefined && !appWindows.has(details.webContentsId)) {
+      log(true)
+      return callback({})
+    }
+    const ok = requestAllowed({ url: details.url, resourceType: details.resourceType, frame: details.webContentsId !== undefined && details.frame ? frameLike(details.frame) : null }, devServer)
+    log(ok)
     callback(ok ? {} : { cancel: true })
   })
   app.on('web-contents-created', (_e, contents) => watchContents(contents, appWindows))
   for (const w of BrowserWindow.getAllWindows()) watchContents(w.webContents, appWindows)
+}
+
+/**
+ * The third wall (after the frames' CSP and the request wall): the windows' pages never need the network (the app's
+ * page is file:// and dbm-plugin:, the updater has a session of its own, the main process uses Node's own fetch), so
+ * the default session's proxy is a local sink that drops every connection, loopback included. WebRTC is the reason:
+ * neither CSP nor webRequest sees it, and a TURN server over TCP can carry data in its user name; with
+ * `disable_non_proxied_udp` (set on every window) WebRTC sends nothing over UDP and its TCP goes to the proxy.
+ */
+async function closeTheNetwork(devServer: string | undefined): Promise<void> {
+  const sink = createServer((socket) => socket.destroy())
+  sink.on('error', () => undefined)
+  await new Promise<void>((resolve) => sink.listen(0, '127.0.0.1', resolve))
+  sink.unref()
+  const port = (sink.address() as { port: number }).port
+  // (Development: the renderer comes from the dev server, which stays reachable.)
+  const bypass = ['<-loopback>', ...(devServer ? [new URL(devServer).host] : [])].join(';')
+  await session.defaultSession.setProxy({ mode: 'fixed_servers', proxyRules: `http://127.0.0.1:${port}`, proxyBypassRules: bypass })
 }
 
 function frameLike(frame: WebFrameMain): FrameLike {
@@ -136,6 +166,7 @@ function watchContents(contents: WebContents, appWindows: Set<number>) {
   if (contents.getType() !== 'window' || appWindows.has(contents.id)) return
   const id = contents.id
   appWindows.add(id)
+  contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
   contents.on('will-frame-navigate', (event) => {
     if (event.isMainFrame || !event.frame) return
     if (!frameNavigationAllowed(frameLike(event.frame), event.url)) event.preventDefault()
@@ -205,6 +236,18 @@ export const pluginApi = {
   },
   async setPluginEnabled(id: string, enabled: boolean): Promise<void> {
     pluginRegistry().setEnabled(String(id), !!enabled)
+  },
+  /** A development folder as a .dbmplugin, where the user saves it (the same packing as `dbm plugin pack`). */
+  async packPlugin(id: string): Promise<{ path: string; sha256: string } | null> {
+    const loaded = pluginRegistry().get(String(id))
+    if (!loaded || loaded.record.source !== 'folder' || !loaded.record.folder) throw new PluginRefusedError('Only a plugin loaded from a folder can be packed.')
+    const { bytes, manifest, sha256 } = await packPluginFolder(loaded.record.folder)
+    const window = BrowserWindow.getFocusedWindow()
+    const options = { title: 'Pack plugin', defaultPath: `${manifest.id}-${manifest.version}.dbmplugin`, filters: [{ name: 'DB Mastermind plugin', extensions: ['dbmplugin'] }] }
+    const r = window ? await dialog.showSaveDialog(window, options) : await dialog.showSaveDialog(options)
+    if (r.canceled || !r.filePath) return null
+    await writeFile(r.filePath, bytes)
+    return { path: r.filePath, sha256 }
   },
   async reloadPlugin(id: string): Promise<void> {
     const loaded = await pluginRegistry().reload(String(id))

@@ -112,8 +112,14 @@ unpacked package) and `<data>/plugin-data/<id>/` (its storage).
 
 - **Settings → Plugins** lists installed plugins: name, version, author, description, what it may do (in words),
   where it came from, an enable switch, Remove. Two buttons: **Install plugin…** (a `.dbmplugin` file) and **Load
-  from folder…** (development: the folder is used in place, not copied; it reloads when its files change and has a
-  Reload button).
+  from folder…** (development: the folder is used in place, not copied; it reloads when its files change and has
+  Reload and **Pack…**, which saves the folder as a `.dbmplugin` where the user chooses).
+- `dbm plugin check <folder or .dbmplugin>` (packages/mcp, `core/plugins/check.ts`) reads a plugin with every check
+  of an install, lists the manifest's problems one by one, the views and actions, and the AI tools its tools file
+  registers (run in the sandbox, as the app does; a name the built-in tools use is left out with a warning);
+  exit code 1 for a problem or a warning. `dbm plugin pack <folder> [--out file]` packs the files the folder reader
+  accepts in a stable order with a fixed date (the same folder gives the same bytes), reads the result back as an
+  install would, and prints its SHA-256 (what `managed.json` pins).
 - Dropping a `.dbmplugin` on the window, or opening one with the app, starts the same install.
 - Before anything is copied, a dialog shows the name, author, version, the description and the permissions in
   words, and says: "A plugin is code from its author. Install only plugins you trust." Installing over the same id
@@ -140,13 +146,6 @@ unpacked package) and `<data>/plugin-data/<id>/` (its storage).
   organization"; can't be removed or disabled. With `sha256` a file that doesn't match is refused.
 - `allowPlugins: false`: no plugin loads, the Plugins section says the organization turned plugins off.
 - `allowedPlugins`: only these ids may be installed or run.
-
-### Team folder
-
-`<team folder>/plugins/*.dbmplugin` are **offered**, never installed: the Plugins section lists them under "From
-your team" with Install (or Update when the version is higher than the installed one), and a notice says so once
-per file hash. Anyone who can write to a shared folder must not get to run code on a colleague's computer without
-that colleague's click — the same rule as for `passwordCommand`.
 
 ## Running a view
 
@@ -180,6 +179,19 @@ A plugin tab (`kind: 'plugin'` with `pluginId`, `viewId`, `target?`, `payload?`,
   are the second: a frame can navigate itself, which CSP doesn't stop. (Chromium does not report a sandboxed
   frame's navigation of itself to another site through `will-frame-navigate`: the request wall is what stops it,
   and the frame is left on Chromium's error page, which runs nothing, until the tab is reopened. e2e/flow121.)
+  A request with no web contents is held to the rule for a frame Electron doesn't know: only the app's own schemes.
+  What Electron 45 reports, found by e2e/flow122 and a standalone check: a dedicated worker's request carries the
+  window's `webContentsId` and, as `frame`, the document that made the worker; `referrer` is empty for an opaque
+  origin and there is no initiator; a worker's fetch of a `dbm-plugin:` URL never reaches `webRequest` (the
+  protocol handler serves it), so for those the CSP's `connect-src` is what keeps a plugin to its own files. Opaque
+  frames can't make shared or service workers.
+- **The third wall: no network in the windows' session.** Neither CSP nor `webRequest` sees everything: a
+  `<link rel=preconnect>` opened a TCP connection to a local server and WebRTC sent STUN datagrams (and a TURN
+  user name can carry data) in flow122 before this. The windows never need the network (the page is `file:` and
+  `dbm-plugin:`; main uses Node's own fetch; electron-updater has a session of its own), so the default session's
+  proxy is a local sink that drops every connection, loopback included (`<-loopback>`; a development build's dev
+  server is the one exception), and every app window has `setWebRTCIPHandlingPolicy('disable_non_proxied_udp')`
+  (no UDP at all; WebRTC's TCP goes to the sink).
 - Tabs stay mounted like the app's other tabs. A tab whose plugin is disabled, removed or refused by policy shows
   a plain message instead of the frame.
 
@@ -377,13 +389,14 @@ dbm.tools.register({
 |---|---|
 | Manifest types, validation, `when` matching, package reading and limits | `packages/core/src/plugins/` (`manifest.ts`, `when.ts`, `package.ts`) |
 | Tool sandbox, `pluginTools(plugins, …)` → `DbTool[]` | `packages/core/src/plugins/tools.ts`, `sandbox.ts` |
-| Registry, install/remove, managed and team plugins, storage, the protocol, request and navigation blocking, `pluginCall` | `apps/desktop/src/main/plugins/` |
+| `dbm plugin check` / `pack` | `packages/core/src/plugins/check.ts`, `packages/mcp/src/dbm.ts` |
+| Registry, install/remove, managed plugins, storage, the protocol, request and navigation blocking, `pluginCall` | `apps/desktop/src/main/plugins/` |
 | The API's types as plugins see them | `packages/plugin-sdk/dbm.d.ts` (served as `@dbm/dbm.d.ts`, copied into the template) |
 | SDK and theme served to frames | `packages/plugin-sdk/sdk.js`, `theme.css` (generated) |
 | Tab, frame, relay, menus, palette, Settings → Plugins | `apps/desktop/src/renderer/src/features/plugins/` |
 | MCP | `createMcpServer({ plugins })`, `dbmastermind-mcp --plugin` |
-| Examples | `examples/plugins/hello` (plain HTML, no build: every API member once) and `examples/plugins/migration-history` (TypeScript + Vite, a view, a row action and tools; Flyway, EF Core, Rails/ActiveRecord, Django, Liquibase, Alembic, Knex and Prisma tables) |
-| Guide | `docs/plugins.md` (authors), `docs/plugins.html` (the website), a section on the home page |
+| Examples | `examples/plugins/hello` (plain HTML, no build: every API member once, a table view, a row action and an AI tool) |
+| Hostile test plugin | `e2e/plugins/hostile/` (flow122 only; never under `examples/`) |
 
 ## Tests
 
@@ -401,11 +414,17 @@ dbm.tools.register({
   caller's limit still wins and a longer one doesn't.
 - **E2E** (`e2e/flow121.mjs`: the examples end to end — install from a file, the view appears only on a matching
   connection, queries, storage, the tab's state after a reload, open as query, a file written through a stubbed
-  dialog, theme switch, removal; `e2e/flow122.mjs`: a hostile plugin — `fetch`, `XMLHttpRequest`, `WebSocket`,
-  `sendBeacon`, an `<img>`, a `<link rel=prefetch>`, a form post, navigating itself, `window.open`, `top.location`,
-  reaching `parent`, a path with `..` in its own scheme, an unknown method, a write, another plugin's storage key
-  with `../`; a local HTTP server counts requests and must see none).
-- CI: the examples are built and packed in the `unit` job; the hostile flow runs with the other e2e flows.
+  dialog, theme switch, removal; `e2e/flow122.mjs`: a hostile plugin (`e2e/plugins/hostile/`), 127 named checks —
+  every way out of the frame (fetch, XHR, WebSocket, EventSource, sendBeacon, img/script/link of every `rel`, CSS
+  `url()`/`@import`/`@font-face`, media, iframe/object/embed, `<a ping>`, forms with and without a target,
+  `location`, meta refresh, `window.open`, `top`/`parent.location`, `pushState`, workers, a service worker,
+  WebRTC with STUN/TURN, `import()`, `eval` as the page's own script, `file:`, another plugin's files, its own
+  scheme with `..`, `%2e%2e`, `%2f`, backslashes, NUL, a long path, `@dbm/../`), reaching the app's page, forged
+  messages, the port with unknown methods, smuggled ids, wrong types and every limit, writes and bypasses through
+  `db.query` (DELETE, setval, two statements, COPY TO PROGRAM, pg_read_file, SET then pg_sleep, DO, CREATE TEMP
+  TABLE, LISTEN/NOTIFY, pg_terminate_backend, large objects, dblink), 1,000 queries at once, the in-front rules
+  from a background tab, toasts, and leaving the page; a local HTTP server and a UDP socket count everything and
+  must see nothing, and the database must be unchanged).
 
 ## Not in version 0
 

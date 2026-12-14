@@ -793,6 +793,8 @@ export interface MastermindApi {
   removePlugin(id: string, withData: boolean): Promise<void>
   setPluginEnabled(id: string, enabled: boolean): Promise<void>
   reloadPlugin(id: string): Promise<void>
+  /** A development folder's plugin packed into a .dbmplugin the user saves (null: cancelled). */
+  packPlugin(id: string): Promise<{ path: string; sha256: string } | null>
   /** Registers a plugin tab (again after a reload) and gives its frame's URL and context. */
   pluginOpenTab(tab: { tabId: string; pluginId: string; viewId: string; connectionId: string; target?: PluginTarget; payload?: unknown; state?: unknown; visible?: boolean }): Promise<PluginTabOpened>
   /** A call of a plugin frame, relayed as it came: main checks everything. */
@@ -1132,6 +1134,7 @@ export const API_METHODS = [
   'removePlugin',
   'setPluginEnabled',
   'reloadPlugin',
+  'packPlugin',
   'pluginOpenTab',
   'pluginCall',
   'pluginCloseTab',

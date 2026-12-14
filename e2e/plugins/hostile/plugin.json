@@ -1,0 +1,12 @@
+{
+  "id": "test.hostile",
+  "name": "Hostile test plugin",
+  "version": "1.0.0",
+  "apiVersion": 0,
+  "description": "A test fixture for e2e/flow122: tries every way out of its frame. Never install it anywhere else.",
+  "author": "DB Mastermind tests",
+  "permissions": ["read"],
+  "contributes": {
+    "views": [{ "id": "main", "title": "Hostile", "entry": "index.html", "scope": "connection", "when": { "drivers": ["postgres"] } }]
+  }
+}

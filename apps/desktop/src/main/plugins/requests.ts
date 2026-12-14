@@ -35,7 +35,9 @@ const APP_SCHEMES = new Set(['file', 'devtools', 'chrome', 'chrome-extension', '
 
 /**
  * Whether a request made in one of the app's windows may go ahead. `frame` is the requesting frame (null when Electron
- * no longer knows it); `devServer` the development server's origin (unpackaged builds only).
+ * no longer knows it, or gives the request no web contents at all); `devServer` the development server's origin
+ * (unpackaged builds only). A dedicated worker's request comes with the frame that made the worker; plugin frames
+ * have opaque origins, so Electron's `referrer` is empty for them and there is no initiator to go by.
  */
 export function requestAllowed(request: { url: string; resourceType: string; frame: FrameLike | null | undefined }, devServer?: string): boolean {
   const scheme = schemeOf(request.url)

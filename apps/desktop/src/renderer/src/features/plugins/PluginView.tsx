@@ -159,7 +159,11 @@ export function PluginView({ tab, visible, focused }: { tab: PluginTab; visible:
           if (answer.ok && answer.instruction) apply(answer.instruction)
           channel.port1.postMessage(answer.ok ? { id, ok: true, value: answer.value } : { id, ok: false, error: answer.error })
         },
-        (err: unknown) => channel.port1.postMessage({ id, ok: false, error: { code: 'UNKNOWN', message: errorMessage(err) } }),
+        (err: unknown) => {
+          // Electron's bridge refuses values nested deeper than it can carry before main sees them.
+          const tooDeep = /recursion depth/i.test(errorMessage(err))
+          channel.port1.postMessage({ id, ok: false, error: tooDeep ? { code: 'LIMIT', message: 'The value is nested too deeply.' } : { code: 'UNKNOWN', message: errorMessage(err) } })
+        },
       )
     }
     // The frame's origin is opaque: '*' is the only target that reaches it; the port is what carries anything.
