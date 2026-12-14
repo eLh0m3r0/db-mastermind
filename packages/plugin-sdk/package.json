@@ -1,0 +1,11 @@
+{
+  "name": "@dbmastermind/plugin-sdk",
+  "version": "1.5.4",
+  "private": true,
+  "description": "What DB Mastermind serves to plugin frames: the SDK (window.dbm), its types and the app's theme.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "theme": "node scripts/theme.mjs"
+  }
+}
