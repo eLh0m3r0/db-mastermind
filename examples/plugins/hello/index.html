@@ -1,0 +1,49 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="/@dbm/theme.css" />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <div class="dbm-toolbar">
+      <strong id="title">…</strong>
+      <span class="dbm-badge" id="connection"></span>
+      <span class="dbm-badge" id="theme"></span>
+      <span class="dbm-badge" id="visible"></span>
+    </div>
+    <main>
+      <p id="target" class="dbm-mono"></p>
+      <p>Clicks kept with the tab: <strong id="clicks">0</strong> <button class="dbm-button" id="count">Count</button></p>
+      <div class="actions">
+        <button class="dbm-button primary" id="reload">Reload</button>
+        <button class="dbm-button" id="open-query">Open as query</button>
+        <button class="dbm-button" id="open-table">Open table</button>
+        <button class="dbm-button" id="open-view">Details beside</button>
+        <button class="dbm-button" id="copy">Copy emails</button>
+        <button class="dbm-button" id="export">Export CSV</button>
+        <button class="dbm-button" id="ask">Ask the assistant</button>
+        <button class="dbm-button" id="schema">Count tables</button>
+        <button class="dbm-button" id="slow">Slow query</button>
+        <button class="dbm-button" id="cancel">Cancel</button>
+      </div>
+      <p>
+        <input class="dbm-input" id="note" placeholder="A note for this connection" />
+        <select class="dbm-select" id="where">
+          <option value="local">This connection, this computer</option>
+          <option value="plugin">Every connection, this computer</option>
+          <option value="shared">The team (knowledge base)</option>
+        </select>
+        <button class="dbm-button" id="save-note">Save</button>
+        <button class="dbm-button" id="forget-note">Forget</button>
+      </p>
+      <p class="dbm-mono" id="notes"></p>
+      <table class="dbm-table">
+        <thead><tr><th>Name</th><th>Email</th></tr></thead>
+        <tbody id="rows"><tr><td colspan="2" class="dbm-empty">Loading…</td></tr></tbody>
+      </table>
+      <p class="dbm-mono" id="status"></p>
+    </main>
+  </body>
+</html>

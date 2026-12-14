@@ -1,0 +1,47 @@
+{
+  "id": "example.hello",
+  "name": "Hello customers",
+  "version": "1.0.0",
+  "apiVersion": 0,
+  "description": "An example plugin: lists VIP customers of a customers table and uses every member of the plugin API once.",
+  "author": "DB Mastermind examples",
+  "permissions": ["read"],
+  "locales": {
+    "cs": {
+      "name": "Ahoj zákazníci",
+      "description": "Ukázkový plugin: vypíše VIP zákazníky z tabulky zákazníků a jednou použije každou část API pro pluginy.",
+      "views.customers.title": "VIP zákazníci",
+      "views.table.title": "Ahoj z tabulky",
+      "actions.row.title": "Pozdravit zákazníka"
+    }
+  },
+  "contributes": {
+    "views": [
+      {
+        "id": "customers",
+        "title": "VIP customers",
+        "icon": "users",
+        "entry": "index.html",
+        "scope": "connection",
+        "when": { "tables": [{ "name": "customers", "columns": ["email", "vip"] }] }
+      },
+      {
+        "id": "table",
+        "title": "Hello from the table",
+        "entry": "index.html",
+        "scope": "table",
+        "when": { "tables": [{ "name": "customers", "columns": ["email", "vip"] }] }
+      }
+    ],
+    "actions": [
+      {
+        "id": "row",
+        "title": "Say hello to this customer",
+        "on": "row",
+        "view": "table",
+        "when": { "tables": [{ "name": "customers", "columns": ["email", "vip"] }] }
+      }
+    ],
+    "tools": { "entry": "tools.js", "prefix": "hello" }
+  }
+}
