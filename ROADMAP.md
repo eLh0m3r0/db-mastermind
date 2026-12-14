@@ -1000,7 +1000,7 @@ everything:
 - ⬜ Query history keeps no literals of statements run on connections marked production (or masks them)
 - ⬜ The MCP endpoint's allowed origins: the configured port only
 
-## Milestone 14 — Plugins (1.6.0) 🚧
+## Milestone 14 — Plugins (1.6.0) ✅
 
 docs/specs/plugins.md is the design, docs/plugins.md the authors' guide. A plugin adds screens and AI tools for the
 tables a team knows; it only reads, only the connection it is opened on, with no network and no files.
@@ -1021,7 +1021,7 @@ tables a team knows; it only reads, only the connection it is opened on, with no
 - ✅ Tests: unit (manifest, packages, calls, sandbox incl. hostile tools, walls, team offers), PostgreSQL
   integration, e2e flow121 (examples end to end), flow122 (a hostile plugin, 133 checks), flow123 (team offer,
   keyboard, the chat calling a plugin tool)
-- ⬜ Release as 1.6.0 (release notes, a website screenshot of a plugin tab)
+- ✅ Released as 1.6.0 (release notes, the plugins page with a picture of a plugin tab)
 - 💡 Next API members only when a real plugin needs them: writes with the user's confirmation, row detail panels,
   dashboard tiles, a declared list of network hosts
 
