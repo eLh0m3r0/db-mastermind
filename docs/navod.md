@@ -230,7 +230,20 @@ Jazyk přepnete v **Nastavení → Obecné → Jazyk**. Při prvním spuštění
 - **Claude Code, Codex, Cursor…:** v **Nastavení → MCP server** jedním kliknutím přidáte DB Mastermind jako MCP
   server. Agenti pak používají vaše připojení, standardně jen pro čtení.
 
-## 7. Týmová spolupráce
+## 7. Pluginy
+
+- Plugin přidá vlastní obrazovky a AI nástroje pro tabulky, které váš tým zná: historii migrací, přehled úloh
+  plánovače, detail objednávky.
+- **Nastavení → Pluginy → Nainstalovat plugin…** a vyberte soubor `.dbmplugin` (nebo ho přetáhněte do okna). Dialog
+  řekne, co plugin smí. Pluginy z týmové složky (`plugins/`) jsou nabídnuté v sekci *Od vašeho týmu*; nic se
+  nenainstaluje samo.
+- Obrazovky pluginu najdete v nabídce připojení nebo tabulky a v paletě příkazů (⌘K / Ctrl+K), jen tam, kde pro ně
+  databáze má tabulky.
+- Plugin jen čte, a jen připojení, na kterém je otevřený: nemá síť, soubory ani hesla. Změnu dat otevře jako SQL
+  v dotazu a spustíte ji vy.
+- Vlastní plugin: [plugins.md](plugins.md) (anglicky; první plugin za deset minut).
+
+## 8. Týmová spolupráce
 
 - **Týmová složka** (Nastavení → Obecné):
   - síťový disk, OneDrive nebo Git repozitář s připojeními (bez hesel), uloženými dotazy, diagramy
@@ -241,7 +254,7 @@ Jazyk přepnete v **Nastavení → Obecné → Jazyk**. Při prvním spuštění
   - změny od kolegů se načtou samy
   - podrobnosti v [team-folder.md](team-folder.md)
 - **Spravovaná konfigurace pro IT:** soubor `dbmastermind-managed.json` vedle aplikace. Přidá předdefinovaná
-  připojení a pravidla, například vypnutí AI nebo MCP. Viz [managed-config.md](managed-config.md).
+  připojení, pluginy a pravidla, například vypnutí AI, MCP nebo pluginů. Viz [managed-config.md](managed-config.md).
 - **Zálohy:** pravé tlačítko na připojení → *Zálohovat…* / *Obnovit ze zálohy…*.
 
 ## Klávesové zkratky

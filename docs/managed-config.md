@@ -42,7 +42,11 @@ The first file found wins:
   ],
   "defaultAiProvider": "azure",
   "teamFolder": "\\\\fileserver\\data-team\\dbmastermind",
+  "plugins": [
+    { "path": "\\\\fileserver\\data-team\\plugins\\migration-history.dbmplugin", "sha256": "<the SHA-256 that dbm plugin pack printed>" }
+  ],
   "policies": {
+    "allowedPlugins": ["example.migration-history"],
     "allowedAiProviders": ["azure", "ollama"],
     "maxAiDataSharing": "schema-and-samples",
     "allowMcpWrites": false,
@@ -76,10 +80,25 @@ The first file found wins:
 | `allowMcp: false` | agents can't use the app as an MCP server, over stdio or HTTP |
 | `allowMcpWrites: false` | agents can only read through MCP |
 | `disableUpdateCheck: true` | no check for new versions on GitHub |
+| `allowPlugins: false` | no [plugin](plugins.md) loads or can be installed; Settings → Plugins says the organization turned them off |
+| `allowedPlugins` | only plugins with these ids can be installed or run (managed ones included) |
 
 `teamFolder` sets the [team folder](team-folder.md) for everyone (users can't change it).
 
 `aiProviders` pre-fills provider settings (endpoint, model, Azure resource) without keys.
 
-If the file can't be read, for example because of broken JSON, the app **fails closed**: AI and MCP stay off until
-it's fixed, and Settings → About shows the error.
+## Plugins
+
+`plugins` lists [plugins](plugins.md) (`.dbmplugin` files) installed for everyone when the app starts, and updated
+when the file changes. They are marked "Installed by your organization" and can't be removed or switched off.
+
+- `path`: the package file, typically on a share everyone can read but only IT can write.
+- `sha256`: the file's SHA-256 (`dbm plugin pack` prints it; or `certutil -hashfile <file> SHA256` on Windows,
+  `shasum -a 256 <file>` on a Mac). A file that doesn't match is refused and Settings → Plugins names the problem.
+  Without it, whoever can write to the share decides what runs on everyone's computer.
+
+A plugin only reads, and only the connection it is opened on; it has no network and no files
+([what a plugin can't do](plugins.md#what-a-plugin-cant-do)).
+
+If the file can't be read, for example because of broken JSON, the app **fails closed**: AI, MCP and plugins stay
+off until it's fixed, and Settings → About shows the error.

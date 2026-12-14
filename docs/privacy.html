@@ -29,8 +29,8 @@
 <script src="theme.js"></script>
 </head>
 <body>
-<!-- The skip link, header and footer are the same on every page (index, guide, dezign, azure-data-studio,
-     privacy, 404): a change goes into all six. -->
+<!-- The skip link, header and footer are the same on every page (index, guide, dezign, plugins, azure-data-studio,
+     privacy, 404): a change goes into all seven. -->
 <a class="skip" href="#main">Skip to content</a>
 <!-- Drawings the page refers to with url(#…) and <use>: the ends of relationship lines, copied from the app's
      ER diagram (DiagramView.tsx), and the Lucide icons (ISC license) the app uses for a table, a key, a link, copy and done. -->
@@ -122,6 +122,9 @@
     <h2>MCP server</h2>
     <p>Off until you add DB Mastermind to an agent or turn on the local HTTP endpoint. The endpoint listens only on your own computer (127.0.0.1) and needs a token. Agents see only the connections where you allow AI.</p>
 
+    <h2>Plugins</h2>
+    <p>Plugins you install have no network: they can't send anything anywhere. They read the connection they are opened on, can save a file where you choose, and keep their own data on your computer or, when you share a connection's knowledge base, in that folder. Their AI tools' results go to your AI provider like any other tool's, within the connection's AI permissions. A team folder only offers plugins; nothing is installed or downloaded on its own.</p>
+
     <h2>Passwords and keys</h2>
     <p>Saved passwords and API keys are encrypted with your system keychain (macOS Keychain, Windows DPAPI, the Linux secret service; on a Linux system without one the connection form says so) and are sent only to the database or AI provider they belong to. Exported connections never include them.</p>
 
@@ -138,6 +141,7 @@
       <li><a href="guide.html">Getting started</a></li>
       <li><a href="privacy.html">Privacy policy</a></li>
       <li><a href="dezign.html">For DeZign users</a></li>
+      <li><a href="plugins.html">Plugins</a></li>
       <li><a href="azure-data-studio.html">Coming from Azure Data Studio</a></li>
       <li><a href="https://github.com/eLh0m3r0/db-mastermind/blob/main/ROADMAP.md">Roadmap</a></li>
       <li><a href="https://github.com/eLh0m3r0/db-mastermind/issues">Issues</a></li>

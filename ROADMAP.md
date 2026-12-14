@@ -259,7 +259,8 @@ The dbdiagram / drawDB / DbSchema / "Design for Databases" experience, working *
 
 ### Later, when someone needs it
 - Redshift, Snowflake, Cassandra drivers (need real accounts to test properly)
-- Driver plugins (third-party code in the app needs a sandbox and signing story first)
+- Driver plugins: plugins (Milestone 14) add screens and AI tools in sandboxes that only read; a driver is code with
+  the network and the password, which a sandbox can't hold, so new databases stay built in
 - macOS notarization (needs a paid Apple Developer ID)
 - SQLite in its own process: node:sqlite can't interrupt a running statement, so a cancelled runaway query keeps one CPU core busy until the app quits (quitting itself works). Worth it if the pilot hits it.
 
@@ -999,6 +1000,31 @@ everything:
 - ⬜ Query history keeps no literals of statements run on connections marked production (or masks them)
 - ⬜ The MCP endpoint's allowed origins: the configured port only
 
+## Milestone 14 — Plugins (1.6.0) 🚧
+
+docs/specs/plugins.md is the design, docs/plugins.md the authors' guide. A plugin adds screens and AI tools for the
+tables a team knows; it only reads, only the connection it is opened on, with no network and no files.
+
+- ✅ Packages (`.dbmplugin`, `plugin.json` with views, actions, AI tools and `when`), checked like every file from
+  outside; Settings → Plugins (install from a file or a drop, load from a folder in place, enable, reload, Pack…,
+  remove with or without data); the organization's managed plugins pinned by SHA-256, `allowPlugins`,
+  `allowedPlugins`
+- ✅ Views in sandboxed frames (opaque origin, CSP, a request wall, a navigation wall, no network in the windows'
+  session, WebRTC without UDP); the API version 0 answered by main (queries through the read-only guard with
+  deadlines and cancel, schema, storage local and shared through the knowledge base, tab state, save-dialog files,
+  open query/table/view, clipboard and assistant only from the tab in front, rates and size limits)
+- ✅ AI tools in QuickJS (fresh sandbox per call, memory/time/statement limits, at most 4 at once) for the app's
+  assistant, its MCP endpoint, the `--mcp` child and `dbmastermind-mcp --plugin`
+- ✅ Team folder `plugins/` offered under From your team (never installed without a click, a notice once per hash)
+- ✅ `dbm plugin check` / `dbm plugin pack`; examples `hello` (plain HTML) and `migration-history` (TypeScript:
+  Flyway, EF Core, Rails, Django, Liquibase, Alembic, Knex, Prisma), built, checked and packed in CI
+- ✅ Tests: unit (manifest, packages, calls, sandbox incl. hostile tools, walls, team offers), PostgreSQL
+  integration, e2e flow121 (examples end to end), flow122 (a hostile plugin, 133 checks), flow123 (team offer,
+  keyboard, the chat calling a plugin tool)
+- ⬜ Release as 1.6.0 (release notes, a website screenshot of a plugin tab)
+- 💡 Next API members only when a real plugin needs them: writes with the user's confirmation, row detail panels,
+  dashboard tiles, a declared list of network hosts
+
 ## Backlog — what other tools have (review 2026-11-14) 💡
 
 An independent pass over the app against DataGrip 2026.2, DBeaver 26.x, Beekeeper Studio 6, TablePlus, SSMS and
@@ -1079,8 +1105,9 @@ build, the MSI and the managed config; transactions you can see in every tab.
 - Git status of models and knowledge base files (changed / new) in their trees; committing stays in the user's Git tool
 
 ### Still not planned after this review
-- A stored procedure debugger, a JVM / JDBC driver bridge, a plugin marketplace, MongoDB / Redis / DynamoDB
-  (see Milestone 7 and 8); a cloud / web edition (CloudBeaver): the app is local-first
+- A stored procedure debugger, a JVM / JDBC driver bridge, a plugin marketplace (plugins are handed out as files,
+  through a team folder or the managed configuration: Milestone 14), MongoDB / Redis / DynamoDB (see Milestone 7
+  and 8); a cloud / web edition (CloudBeaver): the app is local-first
 - A rewrite in Tauri (considered 2026-11-23, the owner decided against it): the engine (11 database drivers, the
   read-only guard, migrations, DeZign, the MCP server and `dbm`) is TypeScript on Node, Tauri's backend is Rust, so
   it means rewriting the product or shipping Node beside it (which takes back most of the smaller download); three

@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plugins | DB Mastermind</title>
+<meta name="description" content="Plugins add your own screens and AI tools to DB Mastermind for the tables your team knows: a migration history, a job monitor, an order inspector. Sandboxed, read-only, installed only by you.">
+<meta name="author" content="Václav Mudra">
+<link rel="canonical" href="https://dbmastermind.app/plugins.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="DB Mastermind">
+<meta property="og:title" content="Plugins | DB Mastermind">
+<meta property="og:description" content="Plugins add your own screens and AI tools to DB Mastermind for the tables your team knows: a migration history, a job monitor, an order inspector. Sandboxed, read-only, installed only by you.">
+<meta property="og:url" content="https://dbmastermind.app/plugins.html">
+<meta property="og:image" content="https://dbmastermind.app/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Understand your data. DB Mastermind, a free, open-source database client and data modeler, with a diagram of design, query and see.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Plugins | DB Mastermind">
+<meta name="twitter:description" content="Plugins add your own screens and AI tools to DB Mastermind for the tables your team knows: a migration history, a job monitor, an order inspector. Sandboxed, read-only, installed only by you.">
+<meta name="twitter:image" content="https://dbmastermind.app/og.png">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preload" href="fonts/atkinson-hyperlegible-next-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/atkinson-hyperlegible-next-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+<script src="theme.js"></script>
+</head>
+<body>
+<!-- The skip link, header and footer are the same on every page (index, guide, dezign, plugins, azure-data-studio,
+     privacy, 404): a change goes into all seven. -->
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="./"><img src="icon.svg" alt="" width="28" height="28"><span>DB Mastermind</span></a>
+    <nav class="nav" aria-label="Site">
+      <a href="./#design">Design</a>
+      <a href="./#query">Query</a>
+      <a href="./#see">See</a>
+      <a href="./#ai">AI</a>
+      <a href="./#mcp">MCP</a>
+      <a href="./#privacy">Privacy</a>
+      <a href="./#install">Install</a>
+      <a href="guide.html">Guide</a>
+      <a href="https://github.com/eLh0m3r0/db-mastermind">GitHub</a>
+    </nav>
+    <details class="menu">
+      <summary>Contents</summary>
+      <div class="menu-panel">
+        <nav aria-label="Site, compact">
+          <a href="./#design">Design</a>
+          <a href="./#query">Query</a>
+          <a href="./#see">See</a>
+          <a href="./#ai">AI</a>
+          <a href="./#mcp">MCP</a>
+          <a href="./#privacy">Privacy</a>
+          <a href="./#install">Install</a>
+          <a href="guide.html">Guide</a>
+          <a href="https://github.com/eLh0m3r0/db-mastermind">GitHub</a>
+        </nav>
+        <div class="theme-toggle in-menu" role="group" aria-label="Theme">
+          <button type="button" data-choice="system" title="Match the system" aria-label="Match the system"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></button>
+          <button type="button" data-choice="light" title="Light" aria-label="Light"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+          <button type="button" data-choice="dark" title="Dark" aria-label="Dark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        </div>
+      </div>
+    </details>
+    <div class="theme-toggle" role="group" aria-label="Theme">
+      <button type="button" data-choice="system" title="Match the system" aria-label="Match the system"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></button>
+      <button type="button" data-choice="light" title="Light" aria-label="Light"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+      <button type="button" data-choice="dark" title="Dark" aria-label="Dark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+    </div>
+  </div>
+</header>
+<main id="main" class="page">
+  <div class="wrap">
+    <h1>Plugins</h1>
+    <p class="callout lead">A plugin adds its own screens and AI tools for the tables your team knows: a migration history, a job monitor for a scheduler, an inspector for your shop's orders. It reads the connection it is opened on, and nothing else.</p>
+    <p>Plugins are HTML and JavaScript in a folder, packed into a <code>.dbmplugin</code> file to share. The plugin API is version 0 and experimental: it grows as real plugins need it. New in DB Mastermind 1.6.</p>
+
+    <h2>What a plugin adds</h2>
+    <ul>
+      <li><strong>Views</strong>: a screen in a tab, offered in the menu of a connection or a table only where it fits (a Flyway view only where a Flyway history table exists).</li>
+      <li><strong>Actions</strong>: a menu item on a connection, a table or a row in the grid that opens a view with that row in hand.</li>
+      <li><strong>AI tools</strong>: functions the app's assistant and your coding agents (through MCP) can call, such as <em>which migrations failed last night?</em></li>
+    </ul>
+
+    <h2>What a plugin can't do</h2>
+    <ul>
+      <li><strong>Change data.</strong> Every query goes through the same read-only guard as SQL from the assistant: one statement that reads, in a transaction that is always rolled back. To change something, a plugin opens the SQL in a query tab and you run it.</li>
+      <li><strong>Reach the network or your files.</strong> A plugin runs in a sandboxed frame with no network, no cookies, no other connection; its AI tools run in a separate sandbox with nothing but the language. It can save a file only where you choose in the app's save dialog.</li>
+      <li><strong>See passwords.</strong> It learns the connection's name and database, never its host, user or password.</li>
+      <li><strong>Install itself.</strong> You install a plugin from a file, after a dialog that says what it may do. A team folder only offers plugins; your organization can install them for everyone, pin them by hash, or turn plugins off.</li>
+    </ul>
+    <p>The app's tests include a hostile plugin that tries over a hundred ways out: the network, navigation, other plugins' files, the app's page, writes to the database. <a href="https://github.com/eLh0m3r0/db-mastermind/blob/main/SECURITY.md">What is tested</a></p>
+
+    <h2>Install one</h2>
+    <p>Open <em>Settings → Plugins → Install plugin…</em> and choose the <code>.dbmplugin</code> file, or drop it on the window. Plugins in your team folder show under <em>From your team</em>, with Install.</p>
+
+    <h2>Write one</h2>
+    <p>A first plugin is three files and no build step: <code>plugin.json</code>, a page and a script that calls <code>dbm.db.query</code>. Load the folder with <em>Load from folder…</em>, and it reloads as you edit. When it is ready, <em>Pack…</em> it (or <code>dbm plugin pack</code>) and hand the file out.</p>
+    <ul>
+      <li><a href="https://github.com/eLh0m3r0/db-mastermind/blob/main/docs/plugins.md">The guide for plugin authors</a>: a plugin in ten minutes, the manifest, the whole API with examples, limits and packing.</li>
+      <li><a href="https://github.com/eLh0m3r0/db-mastermind/tree/main/examples/plugins/hello">A plain HTML example</a> that uses every part of the API once.</li>
+      <li><a href="https://github.com/eLh0m3r0/db-mastermind/tree/main/examples/plugins/migration-history">A TypeScript example</a>: the migration history of Flyway, EF Core, Rails, Django, Liquibase, Alembic, Knex and Prisma, with AI tools, tests and a browser preview.</li>
+    </ul>
+
+    <p class="more"><a href="https://github.com/eLh0m3r0/db-mastermind/releases/latest">Download DB Mastermind</a></p>
+  </div>
+</main>
+<footer class="foot">
+  <div class="wrap">
+    <p>DB Mastermind by <a href="https://vaclavmudra.com">Václav Mudra</a>. MIT license.</p>
+    <ul class="foot-links">
+      <li><a href="guide.html">Getting started</a></li>
+      <li><a href="privacy.html">Privacy policy</a></li>
+      <li><a href="dezign.html">For DeZign users</a></li>
+      <li><a href="plugins.html">Plugins</a></li>
+      <li><a href="azure-data-studio.html">Coming from Azure Data Studio</a></li>
+      <li><a href="https://github.com/eLh0m3r0/db-mastermind/blob/main/ROADMAP.md">Roadmap</a></li>
+      <li><a href="https://github.com/eLh0m3r0/db-mastermind/issues">Issues</a></li>
+      <li><a href="https://github.com/eLh0m3r0/db-mastermind/blob/main/SECURITY.md">Security</a></li>
+      <li><a href="https://ko-fi.com/vaclavmudra">Ko-fi</a></li>
+    </ul>
+    <p class="trademark">DeZign for Databases is a trademark of Datanamic. DB Mastermind is not affiliated with or endorsed by Datanamic.</p>
+  </div>
+</footer>
+<script src="site.js" defer></script>
+</body>
+</html>

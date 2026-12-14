@@ -28,6 +28,9 @@ Store updates its copy.
 - Code run by opening a file (a model, a DeZign project, an `.sql`, `.env`, CSV or Excel file) or a crafted
   database response, beyond what the user asked to run.
 - An update installed without its checksum being verified.
+- A plugin that writes data, reaches the network, the app's window, another connection or a file the user didn't
+  choose, sees a connection's host, user or password, or gets installed without the user's click (or the
+  organization's managed configuration).
 
 Not in scope: problems that need an already compromised computer or user account, writes made with
 `--allow-writes` or after the user confirmed them, vulnerabilities in the database servers themselves, and the
@@ -91,6 +94,38 @@ estimates and query plans made without running the query are schema. Errors that
 constraint violations) are reduced to their kind and position. The knowledge base is your own notes and is shared
 as it is, so don't write there what the AI shouldn't read.
 
+## What a plugin can do
+
+A [plugin](docs/plugins.md) is code from its author, and the app treats it that way. What is promised, and the
+tests that show it:
+
+- **It only reads, and only the connection it is opened on.** Its queries and its AI tools' queries go through the
+  read-only guard above, one statement at a time, with the statement stopped on the server at its deadline. No API
+  member takes a connection, and the plugin learns the connection's name and database, never its host, user or
+  password. Tested on PostgreSQL: from a view, a `DELETE`, `setval`, two statements, `COPY … TO PROGRAM`,
+  `pg_read_file`, `SET statement_timeout = 0` then `pg_sleep`, `DO`, `CREATE TEMP TABLE`, `LISTEN`/`NOTIFY`,
+  `pg_terminate_backend`, large objects and `dblink` are refused by the guard or fail in the database, and the
+  database is unchanged afterwards; from an AI tool, also through the `--mcp` child an agent starts, a `DELETE`,
+  `setval`, two statements, `COPY … TO PROGRAM` and `pg_sleep` are refused.
+- **Its page has no network, no app and no files.** It runs in a sandboxed frame with an opaque origin and a
+  content security policy that allows only its own files. The app also refuses every other request the frame makes,
+  stops it from navigating anywhere but its own files, and gives the windows no network at all (WebRTC included).
+  A test plugin tries fetch, XHR, WebSocket, EventSource, beacons, images, scripts, styles, fonts, media, frames,
+  links of every kind, forms, navigation, pop-ups, workers, WebRTC, `import()`, `file:` URLs, other plugins' files
+  and paths that climb out of its own folder against a local server and a UDP socket that count everything: they
+  see nothing. It can't reach the app's page or send it messages it would act on.
+- **What it asks the app for is checked in the main process**, against the plugin's permissions and the tab it
+  comes from, with limits on sizes, rates and waiting statements. The clipboard, new tabs, the save dialog and the
+  assistant work only from the tab in front; a file is written only where the user chose in the save dialog.
+- **Its AI tools run in a separate sandbox** (QuickJS compiled to WebAssembly) with the language and nothing else,
+  limits on memory, time and statements, and a fresh sandbox for every call.
+- **Nothing installs itself.** A file is installed after a dialog that says what the plugin may do; a team folder
+  only offers plugins; an organization can install them for everyone (pinned by SHA-256), allow a list, or turn
+  plugins off, and a managed configuration that can't be read turns them off.
+
+What it doesn't stop: a plugin reads what the connection's login may read, and shows it however it likes; and its
+AI tools' results reach the AI provider like any other tool's, within the connection's AI permissions.
+
 ## What the app's window is trusted with
 
 The app has two parts: the main process, which holds connections, secrets and files, and the window, which is a
@@ -98,6 +133,7 @@ sandboxed, context-isolated page whose content security policy runs scripts only
 trusted like the user: it receives a connection's saved password to show in the connection form, the settings
 with their keys, and some older file functions accept a path from it without the user having picked that file
 (newer ones don't). So a flaw that let foreign code run inside the window would reach those. No such flaw is
-known; values from databases and files are shown as text, never as markup. Narrowing this (the window gets no
+known; values from databases and files are shown as text, never as markup. Plugin pages are not part of the
+window: they run in their own sandboxed frames and can't reach it. Narrowing this (the window gets no
 secrets, and every file method takes only files you handed over) is planned as the next milestone in
 [ROADMAP.md](ROADMAP.md).

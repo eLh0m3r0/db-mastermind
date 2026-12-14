@@ -35,6 +35,8 @@ team-folder/
     Sales.json                  saved ER diagrams (tables, layout, colors, notes)
   knowledge/
     team-erp/                   knowledge base (Markdown notes) of the connection with id "team-erp"
+  plugins/
+    migration-history.dbmplugin plugins offered to the team (never installed on their own)
 ```
 
 - **connections.json** uses the same format as *Share with colleagues*. You can also right-click a connection and
@@ -54,6 +56,14 @@ team-folder/
   base automatically. You can also set `knowledgeBasePath` in connections.json, relative to the team folder.
   *Add to team folder* copies the connection's knowledge base there (into `knowledge/<id>`) and switches it to the
   team copy, so colleagues get the same notes and team AI tools.
+
+- **plugins/** holds [plugins](plugins.md) as `.dbmplugin` files. They are **offered, never installed**: Settings →
+  Plugins lists them under *From your team* with **Install** (or **Update** when the team's version is newer), and a
+  notice says so once per version. Each person decides with the same dialog as for any plugin file; a file that
+  changed after you looked at it is refused. Anyone who can write to the folder can put a file there, so nothing in
+  it runs without your click. An organization that wants a plugin on every computer lists it in the
+  [managed configuration](managed-config.md#plugins) with its hash instead. A plugin's shared data
+  (`dbm.storage.shared`) lives in the connection's knowledge base, `plugins/<plugin id>/`.
 
 The team folder is the team's bundle, with a knowledge base per shared connection inside it. What a connection
 shares (notes, AI tools, and the dashboards and saved queries someone chose *Share with the team* for, as

@@ -81,7 +81,7 @@ A folder, or the same folder zipped as `<name>.dbmplugin`, with `plugin.json` at
   Shown to the user in words before installing. Unknown permissions refuse the install (a newer plugin).
 - `locales`: flat overrides by language for `name`, `description`, `views.<id>.title`, `actions.<id>.title`. The
   plugin's own UI text is its own (it is told the app's language).
-- `icon`: a name from the app's icon set (allowlist in `plugin-icons.ts`); unknown → the generic plugin icon.
+- `icon`: a lower-case name, kept in the manifest; version 0 shows the generic plugin icon for every entry.
 - `when` (all given parts must hold):
   - `drivers`: driver ids (`postgres`, `mysql`, `mariadb`, `mssql`, `oracle`, `sqlite`, `duckdb`, `clickhouse`,
     `bigquery`, `trino`); CockroachDB is `postgres` with `products: ["CockroachDB"]`.
@@ -408,6 +408,7 @@ dbm.tools.register({
 | MCP | `createMcpServer({ plugins })`, `dbmastermind-mcp --plugin` |
 | Examples | `examples/plugins/hello` (plain HTML, no build: every API member once, a table view, a row action and an AI tool) and `examples/plugins/migration-history` (TypeScript, esbuild; not a workspace: its own package.json and lock file with exact dev dependencies; a connection view, a table view, a row action and two AI tools over Flyway, EF Core, Rails/Active Record, Django, Liquibase, Alembic, Knex and Prisma tables, recognised by their columns; `npm run dev` serves it in a browser with a stand-in SDK in `mock/@dbm/`; `node --test` unit tests; `types/dbm.d.ts` is a copy the core tests keep equal to the SDK's) |
 | Hostile test plugin | `e2e/plugins/hostile/` (flow122 only; never under `examples/`) |
+| Guide | `docs/plugins.md` (authors), `docs/plugins.html` (the website, linked from the home page's MCP section and every footer), `docs/managed-config.md#plugins`, `docs/team-folder.md`, `docs/navod.md` (Czech), `SECURITY.md` ("What a plugin can do") |
 
 ## Tests
 

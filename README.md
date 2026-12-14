@@ -153,6 +153,11 @@ Czech quick guide for colleagues: [docs/navod.md](docs/navod.md).
 **Team AI tools:** SQL files in the knowledge base (`tools/*.sql`) become tools the AI assistant and MCP agents
 can call: read-only, with bound parameters. See [docs/ai-tools.md](docs/ai-tools.md).
 
+**Plugins:** your own screens and AI tools for the tables your team knows (a migration history, a job monitor),
+written in HTML and JavaScript. They only read, only the connection they are opened on, with no network and no
+files; nothing installs itself. See [docs/plugins.md](docs/plugins.md) and the
+[examples](examples/plugins).
+
 Deploy with Intune, SCCM or Group Policy using the per-machine `DB-Mastermind-<version>-win-x64.msi`
 (`msiexec /i DB-Mastermind-….msi /qn`).
 Drop a `dbmastermind-managed.json` next to the portable app (or in `%ProgramData%\DB Mastermind\`) to give everyone
