@@ -37,8 +37,8 @@ From the next release on, `DB-Mastermind-<version>-store.appx` is attached to th
 After testing a release, one workflow sends it to the Store: first see what would change, then send it.
 
 ```bash
-gh workflow run store-submit.yml -f tag=v1.5.4 -f mode=plan     # prints the changes; sends nothing
-gh workflow run store-submit.yml -f tag=v1.5.4 -f mode=submit   # creates, uploads and commits the submission
+gh workflow run store-submit.yml -f tag=v1.6.0 -f mode=plan     # prints the changes; sends nothing
+gh workflow run store-submit.yml -f tag=v1.6.0 -f mode=submit   # creates, uploads and commits the submission
 ```
 
 The plan lists, per language, each text (changed or not, with its length), the features added and removed, the
