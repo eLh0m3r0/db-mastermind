@@ -9,7 +9,7 @@ dbm.tools.register({
     const mysql = ctx.connection.driver === 'mysql' || ctx.connection.driver === 'mariadb'
     const quote = (name) => (mysql ? '`' + name.replaceAll('`', '``') + '`' : '"' + name.replaceAll('"', '""') + '"')
     const from = table.schema ? quote(table.schema) + '.' + quote(table.name) : quote(table.name)
-    const limit = Math.max(1, Math.min(Number(input.limit) || 20, 100))
+    const limit = Math.max(1, Math.min(Math.floor(Number(input.limit)) || 20, 100))
     const r = await ctx.db.query('SELECT name, email FROM ' + from + ' WHERE vip = :vip ORDER BY name', { params: { vip: true }, maxRows: limit })
     return { customers: r.rows.map(([name, email]) => ({ name, email })), more: r.truncated }
   },

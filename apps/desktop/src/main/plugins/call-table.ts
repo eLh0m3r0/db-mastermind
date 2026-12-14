@@ -14,8 +14,22 @@ export interface MethodSpec<T> {
   read(args: Args): T
 }
 
-const MAX_TEXT = 16 * 1024 * 1024
-const MAX_PAYLOAD = 256 * 1024
+/** Sizes of what a frame sends (docs/plugins.md "Limits"; plugins-docs.test.ts holds the guide to these). */
+export const PLUGIN_VALUE_LIMITS = {
+  /** copyText, and one file.write (UTF-8 bytes). */
+  text: 16 * 1024 * 1024,
+  /** payload, state (and an action's target) as JSON. */
+  payload: 256 * 1024,
+  /** Nesting of any JSON value. */
+  depth: 64,
+  /** Values walked in one JSON value. */
+  nodes: 1_000_000,
+  /** What a tab's title and a toast show. */
+  title: 80,
+  toast: 300,
+}
+const MAX_TEXT = PLUGIN_VALUE_LIMITS.text
+const MAX_PAYLOAD = PLUGIN_VALUE_LIMITS.payload
 const HANDLE = /^[A-Za-z0-9_-]{1,64}$/
 
 /** Only these fields; `required` must be there. */
@@ -51,8 +65,8 @@ export function jsonData(v: unknown, name: string, maxBytes: number): string {
   let size = 0
   const tooLarge = () => new PluginCallError('LIMIT', `${name} is larger than ${Math.round(maxBytes / 1024)} KB of JSON.`)
   const walk = (x: unknown, depth: number): void => {
-    if (++nodes > 1_000_000) throw new PluginCallError('LIMIT', `${name} is too large.`)
-    if (depth > 64) throw new PluginCallError('LIMIT', `${name} is nested more than 64 deep.`)
+    if (++nodes > PLUGIN_VALUE_LIMITS.nodes) throw new PluginCallError('LIMIT', `${name} is too large.`)
+    if (depth > PLUGIN_VALUE_LIMITS.depth) throw new PluginCallError('LIMIT', `${name} is nested more than ${PLUGIN_VALUE_LIMITS.depth} deep.`)
     if ((size += 2) > maxBytes) throw tooLarge()
     if (typeof x === 'string' && (size += x.length) > maxBytes) throw tooLarge()
     if (x === null || typeof x === 'string' || typeof x === 'boolean') return
@@ -142,7 +156,7 @@ export const PLUGIN_METHODS = {
   'ui.setTitle': {
     read(a: Args) {
       fields(a, ['title'], ['title'])
-      const title = cleanName(text(a.title, 'title', 1000)!, 80)
+      const title = cleanName(text(a.title, 'title', 1000)!, PLUGIN_VALUE_LIMITS.title)
       if (!title) throw new PluginCallError('INVALID', 'title is empty.')
       return { title }
     },
@@ -150,7 +164,7 @@ export const PLUGIN_METHODS = {
   'ui.toast': {
     read(a: Args) {
       fields(a, ['message', 'kind'], ['message'])
-      const message = cleanName(text(a.message, 'message', 10_000)!, 300)
+      const message = cleanName(text(a.message, 'message', 10_000)!, PLUGIN_VALUE_LIMITS.toast)
       if (!message) throw new PluginCallError('INVALID', 'message is empty.')
       if (a.kind !== undefined && a.kind !== 'info' && a.kind !== 'success' && a.kind !== 'error') throw new PluginCallError('INVALID', 'kind must be info, success or error.')
       return { message, kind: (a.kind ?? 'info') as 'info' | 'success' | 'error' }

@@ -127,7 +127,8 @@ export interface DbmToolContext {
   db: {
     /** One read-only statement; maxRows at most 5,000; at most 40 statements per call. */
     query(sql: string, options?: { params?: Record<string, string | number | boolean | null>; maxRows?: number }): Promise<DbmResult>
-    schema(options?: { refresh?: boolean }): Promise<DbmSchema>
+    /** What the app knows of the schema (no options: a tool can't ask for a fresh read). */
+    schema(): Promise<DbmSchema>
   }
   storage: { shared: { get(key: string): Promise<unknown> } }
 }

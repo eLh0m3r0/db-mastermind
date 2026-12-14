@@ -94,6 +94,8 @@ describe('plugin manifest', () => {
     expect(problems(withViews([{ ...v, entry: 'a\\b.html' }]))).toMatch(/backslash/)
     expect(problems(withViews([{ ...v, entry: '@dbm/sdk.html' }]))).toMatch(/@dbm/)
     expect(problems(withViews([{ ...v, entry: 'index.js' }]))).toMatch(/must be an \.html file/)
+    expect(problems(withViews([{ ...v, entry: 'index.htm' }]))).toMatch(/views\[0\]\.entry must be an \.html file \(like "index\.html"\)/)
+    expect(problems(withViews([{ ...v, entry: 'pages/Index.HTML' }]))).toBe('')
     expect(problems(withViews([{ ...v, scope: 'row' }]))).toMatch(/scope must be/)
     expect(problems(withViews([v, v]))).toMatch(/Two views are called "history"/)
     expect(problems(withViews(Array.from({ length: 33 }, (_, i) => ({ ...v, id: `v${i}` }))))).toMatch(/more than 32/)

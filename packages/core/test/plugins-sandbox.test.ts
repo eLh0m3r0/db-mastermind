@@ -73,11 +73,17 @@ describe('plugin tool sandbox', () => {
     await expect(call(tool(`() => { const f = (n) => f(n + 1) + 1; return f(0) }`))).rejects.toThrow(/stack|RangeError|InternalError/i)
   })
 
-  it('cuts long results and returns non-strings as JSON', async () => {
+  it('cuts long results (the notice included in the 100,000), returns non-strings as JSON and says when nothing came back', async () => {
     const out = await call(tool(`() => 'x'.repeat(200000)`))
-    expect(out.length).toBeLessThan(100_200)
+    expect(out.length).toBe(100_000)
     expect(out).toMatch(/cut at 100000 characters/)
+    expect((await call(tool(`() => 'x'.repeat(100000)`))).length).toBe(100_000)
+    expect(await call(tool(`() => 'x'.repeat(100000)`))).not.toMatch(/cut at/)
     expect(await call(tool(`() => ({ a: [1, 2] })`))).toBe('{"a":[1,2]}')
+    expect(await call(tool(`() => undefined`))).toBe('The tool returned nothing.')
+    expect(await call(tool(`async () => {}`))).toBe('The tool returned nothing.')
+    expect(await call(tool(`() => ''`))).toBe('')
+    expect(await call(tool(`() => null`))).toBe('null')
   })
 
   it('keeps nothing between calls', async () => {
@@ -146,11 +152,22 @@ describe('pluginTools', () => {
     expect(executed).toHaveLength(1)
   })
 
+  it('a database error: the tool may catch its message; one it doesn’t catch reaches the model as ERROR: <message>', async () => {
+    const db = { ...fakeDb([]), read: async (_id: string, sql: string) => [{ sql, start: 0, end: sql.length, durationMs: 1, error: { message: 'relation "nope" does not exist', code: '42P01', position: 15 } }] as StatementOutcome[] }
+    const ctx: ToolContext = { db, connectionId: 'c', allowData: true }
+    const caught = await pluginTools([{ manifest: manifest('a.one', 'one'), code: `dbm.tools.register({ name: 'x', description: 'x', run: (i, ctx) => ctx.db.query('select * from nope').catch((e) => 'caught: ' + e.message) })` }], { reserved: [] })
+    expect(await caught.tools[0]!.run(ctx, {})).toBe('caught: relation "nope" does not exist [42P01]')
+    const thrown = await pluginTools([{ manifest: manifest('a.two', 'two'), code: `dbm.tools.register({ name: 'x', description: 'x', run: (i, ctx) => ctx.db.query('select * from nope') })` }], { reserved: [] })
+    expect(await thrown.tools[0]!.run(ctx, {})).toBe('ERROR: relation "nope" does not exist [42P01]')
+    const own = await pluginTools([{ manifest: manifest('a.three', 'three'), code: `dbm.tools.register({ name: 'x', description: 'x', run: () => { throw new Error('No history table here.') } })` }], { reserved: [] })
+    expect(await own.tools[0]!.run(ctx, {})).toBe('ERROR: No history table here.')
+  })
+
   it('schema only: a query is refused, the schema is not', async () => {
     const executed: string[] = []
-    const { tools } = await pluginTools([{ manifest: manifest('a.one', 'shop'), code: `dbm.tools.register({ name: 'x', description: 'x', run: async (i, ctx) => { const s = await ctx.db.schema(); try { await ctx.db.query('select 1') } catch (e) { return s.tables[0].name + ': ' + e.message } } })` }], { reserved: [] })
+    const { tools } = await pluginTools([{ manifest: manifest('a.one', 'shop'), code: `dbm.tools.register({ name: 'x', description: 'x', run: async (i, ctx) => { const s = await ctx.db.schema(); const o = await ctx.db.schema({ refresh: true }).then(() => 'took it', (e) => e.message); try { await ctx.db.query('select 1') } catch (e) { return o + ' / ' + s.tables[0].name + ': ' + e.message } } })` }], { reserved: [] })
     const out = await tools[0]!.run({ db: fakeDb(executed, false), connectionId: 'c', allowData: false }, {})
-    expect(out).toMatch(/^orders: Refused: the user only shares the schema/)
+    expect(out).toMatch(/^db\.schema\(\) in a tool takes no options\. \/ orders: Refused: the user only shares the schema/)
     expect(executed).toEqual([])
   })
 
@@ -234,7 +251,7 @@ describe('hostile tools', () => {
     await expect(call(tool(`() => new ArrayBuffer(1024 * 1024 * 1024).byteLength`))).rejects.toThrow(/more than 128 MB of memory|RangeError|out of memory/i)
     await expect(call(tool(`() => { const f = (n) => { try { return f(n + 1) } catch (e) { return f(n + 1) } }; return f(0) }`), {}, { cpuMs: 2000 })).rejects.toThrow(/stack|RangeError|InternalError|ran/i)
     const out = await call(tool(`() => 'x'.repeat(10 * 1024 * 1024)`))
-    expect(out.length).toBeLessThan(100_200)
+    expect(out.length).toBe(100_000)
   })
 
   it('register() with hostile getters or a Proxy: names are read once inside the sandbox, the host gets JSON only', async () => {

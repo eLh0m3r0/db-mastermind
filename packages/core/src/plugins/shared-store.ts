@@ -16,7 +16,9 @@ export async function sharedGet(kb: KnowledgeBase, pluginId: string, key: string
   } catch (err) {
     if (missing(err)) return undefined
     if (err instanceof PluginCallError) throw err
-    throw new PluginCallError('UNKNOWN', `The shared value ${key} could not be read: ${(err as Error).message}`)
+    // (A file system error names the knowledge base's path: the plugin gets a sentence.)
+    if ((err as Error)?.message === 'File is too large') throw new PluginCallError('LIMIT', `The shared value ${key} is larger than ${STORAGE_LIMITS.sharedFile / 1024 / 1024} MB (the file was edited by hand?).`)
+    throw new PluginCallError('UNKNOWN', `The shared value ${key} could not be read.`)
   }
   try {
     return JSON.parse(text) as unknown

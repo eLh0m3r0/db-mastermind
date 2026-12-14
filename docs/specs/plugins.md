@@ -74,11 +74,15 @@ A folder, or the same folder zipped as `<name>.dbmplugin`, with `plugin.json` at
 }
 ```
 
-- `id`: `[a-z0-9][a-z0-9.-]{2,63}`, lower case. It names the install folder, the storage and the frame's host.
-- `version`: semver. `apiVersion`: an integer; a plugin for a newer API than the app knows is refused with "needs a
+- `id`: `[a-z0-9][a-z0-9.-]{2,63}`, lower case, and a valid host name (`isPluginId`): labels between dots are not
+  empty and start and end with a letter or digit, no label starts with `xn--` (a URL parser would decode it), and the
+  last label is not a number or `0x…` (a URL parser would read the host as an IP address). It names the install
+  folder, the storage and the frame's host.
+- `version`: semver (a numeric pre-release identifier has no leading zeros; build metadata may). `apiVersion`: an integer; a plugin for a newer API than the app knows is refused with "needs a
   newer DB Mastermind". `minAppVersion` is checked the same way.
-- `permissions`: `read` (query the connection it is opened on) and `ai-tools` (implied by `contributes.tools`).
-  Shown to the user in words before installing. Unknown permissions refuse the install (a newer plugin).
+- `permissions`: `read` (query the connection it is opened on) and `ai-tools` (implied by `contributes.tools`:
+  listing it is optional, and the install dialog names it whenever the plugin has tools). Shown to the user in words
+  before installing. Unknown permissions refuse the install (a newer plugin).
 - `locales`: flat overrides by language for `name`, `description`, `views.<id>.title`, `actions.<id>.title`. The
   plugin's own UI text is its own (it is told the app's language).
 - `icon`: a lower-case name, kept in the manifest; version 0 shows the generic plugin icon for every entry.
@@ -88,7 +92,8 @@ A folder, or the same folder zipped as `<name>.dbmplugin`, with `plugin.json` at
   - `products`: `serverInfo().product` values.
   - `tables`: a list of table shapes; the condition holds when at least one table or view matches one shape. A
     shape has `columns` (every name must exist; compared case-insensitively) and optionally `name` (a glob,
-    case-insensitive: `*log`, `flyway_schema_history`) and `schema` (a glob).
+    case-insensitive: `*log`, `flyway_schema_history`) and `schema` (a glob). A shape needs `columns` or a `name`;
+    one with only a `name` matches that table whatever its columns.
   - no `when`: always.
 - View `scope`: `connection` (one entry per connection; the view receives every matching table as `matches`) or
   `table` (one entry per matching table; the view receives it as `target`).
@@ -159,8 +164,8 @@ Plugins lists them under "From your team" — read with every check of an instal
 in that folder (no link, no subfolder) — with Install for a new one or Update when its version is higher than the
 installed one ("Installed" when the same, "Older than the installed version" without a button; the organization's
 refusals as for a file). Installing goes by the file's name and the SHA-256 the dialog showed (a file changed since
-is refused). A notice ("Your team offers plugins: …", with Show) appears once per package hash
-(`<data>/plugin-team-seen.json`). Anyone who can write to a shared folder must not get to run code on a colleague's
+is refused). A notice ("Your team offers plugins: …", with Show) appears once per package hash, not per version: a
+file that changes is announced again (`<data>/plugin-team-seen.json` keeps the latest 500 hashes). Anyone who can write to a shared folder must not get to run code on a colleague's
 computer without that colleague's click — the same rule as for `passwordCommand`. Tests: plugins-team.test.ts.
 
 ## Running a view
@@ -293,8 +298,8 @@ Rules main enforces:
 - **query**: `runScript(connection, sql, { readOnly: true, parameterValues, maxRows, signal, timeoutMs })`, so
   everything in the read-only guard applies (one statement that starts as a read, refused calls, the read-only
   transaction); a text the splitter reads as more than one statement is refused before it gets there.
-  `maxRows` defaults to 1,000 and is capped at 50,000 (`truncated` says when more existed). `timeoutMs` defaults to
-  30,000 and is capped at 300,000; the app aborts the statement at the deadline (the guard's own 60 s limit is
+  `maxRows` (a whole number ≥ 1) defaults to 1,000 and is capped at 50,000 (`truncated` says when more existed).
+  `timeoutMs` (whole, ≥ 100) defaults to 30,000 and is capped at 300,000 (a larger value is lowered, not refused); the app aborts the statement at the deadline (the guard's own 60 s limit is
   raised to the deadline for that call, never removed). At most 3 plugin statements run on one connection at a
   time; the rest wait in order (the PostgreSQL pool has six clients and the grid needs some). A closed tab cancels
   its statements. Values are `CellValue`s. Plugin reads are not written to the history (like the grid's own reads).
@@ -335,7 +340,8 @@ Rules main enforces:
 - **createFile**: the app's save dialog decides the path (the plugin only suggests a name, cleaned of path
   separators); the plugin never learns it (it gets an opaque handle). Writes append UTF-8 text, at most 16 MB per
   write and 4 GB per file (`LIMIT`); a write that fails (disk full, file gone) closes the file and answers with
-  the reason. A file is closed when its tab closes. At most 2 open files per tab.
+  a sentence; the plugin's `close()` or `abort()` that follows still answers OK (the handle is remembered, 16 per
+  tab), and `abort()` deletes what was written. A file is closed when its tab closes. At most 2 open files per tab.
 - **askAssistant**: refused with `PERMISSION` when AI is off for the connection (`aiAccess`), and when the
   connection shares only its schema with AI (text from a plugin is row data as far as anyone can tell). Otherwise
   it opens the AI panel with the text in the input; nothing is sent until the user sends it.
@@ -393,22 +399,89 @@ dbm.tools.register({
 - The tool's public name is `<prefix>_<name>` (`prefix`: `[a-z][a-z0-9_]{1,23}`); a name that collides with a
   built-in tool, a knowledge base tool or another plugin's tool is dropped with a warning in the Plugins section.
 - `ctx`: `connection` (as in `DbmContext`), `matches`, `db.query` and `db.schema` (through `ToolContext.db`, the
-  `AgentDatabase` view: "schema only" connections refuse `query` by themselves), `storage.shared.get(key)` (read
-  only), `language`. Every statement is reported to `onExecuted` (the audit log), as the built-in tools do.
+  `AgentDatabase` view: "schema only" connections refuse `query` by themselves; `schema()` takes no options: a tool
+  reads the snapshot the app has), `storage.shared.get(key)` (read only; `null` when the value or the knowledge base
+  is missing), `language`. Every statement is reported to `onExecuted` (the audit log), as the built-in tools do.
 - Tools are listed for a connection when the plugin is enabled, AI may use the connection, and `when` of
-  `contributes.tools` (optional; defaults to the union of the views' `when`) holds for what is known without
+  `contributes.tools` (optional; defaults to the union of the views' `when`, deliberately: a plugin whose views need
+  a migration table should not offer its tools on every database; a view without `when` makes it "everywhere") holds for what is known without
   connecting (drivers); the rest of `when` is checked when a tool is called and answered with a sentence the model
   can act on.
 - At most 4 sandboxes run at once in a process; the others wait, and the wait counts toward their 180 s. A call
   that ends (an answer, a limit, its deadline, the caller giving up through `ToolContext.signal`) cancels its
   running statement.
 - Limits per call: 128 MB of memory, 1 MB of stack, 60 s of running JavaScript (interrupt handler), 180 s in all,
-  40 statements, 5,000 rows per statement, a result of at most 100,000 characters (cut with a note saying how to
-  ask for less). A fresh sandbox for every call: nothing is kept between calls or between connections.
+  40 statements, 5,000 rows per statement (1,000 by default), a result of at most 100,000 characters (cut with a
+  note saying how to ask for less; the note counts toward the 100,000). A fresh sandbox for every call: nothing is kept between calls or between connections.
 - The list of tools (names, descriptions, schemas) is read by running the file once with no database behind it and
   cached by the hash of the plugin's id and the tools file's text (a development folder has no package hash).
-- A value that is not a string is returned as JSON. Errors go through `modelError`.
+- A value that is not a string is returned as JSON; `undefined` is "The tool returned nothing.".
+- **Errors, as the model sees them.** A failed `ctx.db` call rejects with an `Error` the tool may catch: a database
+  error is `modelError`'s text without its `ERROR: ` prefix (the message and code; on a "schema only" connection a
+  message that may quote row values is replaced by its kind), a connection failure is `connectionFailure`'s fixed
+  sentence, a refusal of the guard or a limit is its sentence, anything else "The query could not be run.". Whatever
+  leaves `run` uncaught (that rejection, the tool's own `throw`, a limit that stopped the sandbox) reaches the model
+  as the tool's answer `ERROR: <message>` (a plain `Error` by its message, another kind as `TypeError: …`); the call
+  itself never fails, so the model can read the sentence and try again.
 - Tools are read-only (`readOnly: true`).
+
+## Exact limits and rules
+
+Every number and grammar a plugin meets, and the code that holds it. The guide's Limits table is the short form
+(`apps/desktop/test/plugins-docs.test.ts` compares it with these constants). Sizes in KB/MB/GB are powers of 1024.
+
+| What | Value | Where enforced |
+|---|---|---|
+| **Manifest** | | |
+| `plugin.json` | at most 256 KB, one JSON object (a BOM is skipped); unknown fields refused, `$schema` allowed and ignored | `manifest.ts` `MANIFEST_LIMIT`, `checkPluginManifest` |
+| `id` | `[a-z0-9][a-z0-9.-]{2,63}` and a host name (labels `[a-z0-9]([a-z0-9-]*[a-z0-9])?`, no `xn--`, last label not digits or `0x…`) | `isPluginId` |
+| `name`, view and action `title` | 1–100 characters once control characters and bidi overrides are removed | `cleanName` in `checkPluginManifest`, `requiredTitle` |
+| `description` / `author` / `homepage` | 2,000 (lines kept) / 200 / 500 characters; `homepage` `http(s)://` | `checkPluginManifest` |
+| `version`, `minAppVersion` | semver, each number at most 9 digits, 64 characters in all; numeric pre-release identifiers without leading zeros | `isSemver` |
+| View and action ids | `[a-z0-9][a-z0-9_-]{0,63}`, unique per kind | `CONTRIBUTION_ID` |
+| Contributions | 32 views, 64 actions, one `tools` | `LIMITS` in `manifest.ts` |
+| Entries | view: `.html`; tools: `.js`, `.mjs` or `.cjs`; a package path (below) | `entryPath` |
+| `when` | 16 drivers (known ids only), 16 products (100 characters each), 32 table shapes, 64 columns per shape; `name`/`schema` globs of 1–128 characters without control characters; a shape needs `columns` or `name` | `checkWhen` |
+| `locales` | 32 languages (`[a-z]{2,3}(-[A-Za-z0-9]{2,8})*`), 256 keys each, only `name`, `description`, `views.<id>.title`, `actions.<id>.title` | `checkPluginManifest` |
+| Package paths | relative, `/`-separated, at most 512 characters, each name at most 255; no `.`/`..`, colon, backslash, control character, `@dbm/` | `packagePathProblem` |
+| Package | 32 MB packed, 128 MB unpacked (counted while inflating), 4,000 files, 32 MB per file | `FILE_LIMITS` (core/untrusted.ts), `package.ts` |
+| **Queries from a view** | | |
+| `maxRows` | whole number ≥ 1; default 1,000; above 50,000 taken as 50,000 | `boundedNumber`, `PLUGIN_QUERY_LIMITS` |
+| `timeoutMs` | whole number ≥ 100; default 30,000; above 300,000 taken as 300,000 | `boundedNumber`, `PLUGIN_QUERY_LIMITS` |
+| SQL text | 1,000,000 characters, one statement | `call-table.ts`, `calls.ts` (splitter) |
+| `params` | at most 256; names `[A-Za-z_][A-Za-z0-9_]{0,62}` (not `__proto__`); values text, finite numbers, booleans, null; numbers and booleans bound as text (`String(n)`, `'true'`/`'false'`) | `pluginParams` |
+| Statements | 3 per connection at a time (the rest wait in order); 20 per tab waiting or running (`LIMIT`) | `PLUGIN_QUERY_LIMITS.perConnection`, `PLUGIN_TAB_LIMITS.pendingStatements` |
+| **Values and the UI** | | |
+| Any JSON value | plain objects, arrays, text, finite numbers, booleans, null; nested at most 64 deep (the value itself is depth 0); at most 1,000,000 values walked | `jsonData`, `PLUGIN_VALUE_LIMITS` |
+| `payload`, `state`, an action's target | 256 KB of JSON each | `PLUGIN_VALUE_LIMITS.payload` |
+| `setTitle` | up to 1,000 characters accepted, cleaned and cut to 80; empty is `INVALID` | `call-table.ts` |
+| `toast` | up to 10,000 characters accepted, shown cut to 300; `info`/`success`/`error`; 5 per 10 s per tab, the rest dropped | `call-table.ts`, `PLUGIN_TAB_LIMITS.toasts` |
+| `openQuery` / `openTable` / `openView` | 10 per 10 s per tab together; `openQuery` SQL 1,000,000 characters and title 100; `openTable` name and schema 256; `openView` view id 64 and title 100 | `call-table.ts`, `PLUGIN_TAB_LIMITS.opens` |
+| `copyText` | 16 MB of UTF-8 | `PLUGIN_VALUE_LIMITS.text` |
+| `askAssistant` | 100,000 characters, trimmed; empty is `INVALID` | `call-table.ts` |
+| `createFile` name | up to 1,000 characters accepted; its last path part, control characters removed, at most 200, `<>:"\|?*` become `_`, leading dots removed; empty becomes `export.txt` | `suggestedFileName` |
+| Files | 2 open per tab; 16 MB per write; 4 GB per file; one save dialog at a time; `abort()` deletes what was written; a failed write closes the file and its handle is remembered (16 per tab), so `close()` answers OK and `abort()` deletes; a closed tab closes its files | `calls.ts` `PLUGIN_TAB_LIMITS` |
+| `setTitle`, `toast`, `state.set` | return nothing; a refusal is a `console.warn` in the frame | `sdk.js` `fire` |
+| A value the port can't carry | that call alone fails, `INVALID` | `sdk.js` `post` |
+| `context` | frozen; `state` in it is the state when the page loaded | `sdk.js` |
+| Handshake | the frame answers within 3 s or the tab tells why | `PluginView.tsx` `HANDSHAKE_MS` |
+| **Storage** | | |
+| Keys | `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, no `..` | `storageKey` |
+| Values | 1 MB of compact JSON; `undefined` is `INVALID` (use `remove`) | `call-table.ts`, `storageValue` |
+| `local`, `local.forPlugin` | 32 MB per plugin, every file together; 10,000 keys per store (`LIMIT`) | `local-store.ts`, `STORAGE_LIMITS` |
+| `shared` | a file read back at most 4 MB (`LIMIT`); `keys()` lists at most 10,000; no knowledge base: `LIMIT` in a view, `null` in a tool; a missing key: `undefined` in a view, `null` in a tool | `shared-store.ts`, `sandbox.ts` |
+| **AI tools** | | |
+| Names | prefix `[a-z][a-z0-9_]{1,23}`, name `[a-z][a-z0-9_]{0,38}`; at most 64 tools per plugin (the rest ignored) | `TOOL_PREFIX`, `tools.ts` |
+| Description, schema | description required, 2,000 characters; `inputSchema` `type: "object"`, at most 16 KB of JSON | `tools.ts` `inputSchemaOf` |
+| A call | 128 MB memory, 1 MB stack, 60 s of JavaScript, 180 s in all (waiting included), 40 statements, rows 1,000 by default and at most 5,000 per statement | `TOOL_LIMITS` |
+| At once | 4 sandboxes per process | `MAX_RUNNING_SANDBOXES` |
+| Answer | at most 100,000 characters, a cut answer's notice included; `undefined` is "The tool returned nothing."; an uncaught error `ERROR: <message>` | `sandbox.ts`, `tools.ts` |
+| **Management** | | |
+| Registry | `<data>/plugins.json` read only up to 4 MB (a larger one reads as empty) | `registry.ts` `REGISTRY_LIMIT` |
+| Team offers | 50 files; notices remembered for the latest 500 package hashes | `team-offers.ts` |
+| Managed configuration | where [managed-config.md](../managed-config.md) says (`DBM_MANAGED_CONFIG`, `dbmastermind-managed.json` beside the app, the system's `managed.json`); listed plugins are installed or updated at start, a plugin no longer listed is removed then (its data stays) | `managed-config.ts`, `registry.ts` |
+| Updates | keep the data and the enabled state (a development folder replaced by a file starts enabled) | `registry.ts` |
+| Removal | a folder plugin's folder is left alone; an installed copy is deleted; the data only when the user says so | `registry.ts` |
 
 ## What is where
 

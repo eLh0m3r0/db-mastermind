@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, existsSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, existsSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { open as openFile } from 'node:fs/promises'
@@ -372,6 +372,12 @@ describe('plugin tabs and calls', () => {
     const none = new PluginCalls(fakeHost().host)
     await opened(none)
     expect(await none.call(1, 't1', 'storage.shared.get', { key: 'notes' })).toMatchObject({ ok: false, error: { code: 'LIMIT' } })
+    // A shared file that can't be read (a folder in its place, too large) is a sentence without the folder's path.
+    mkdirSync(join(kbDir, 'plugins/example.hello/dir.json'))
+    const unreadable = await calls.call(1, 't1', 'storage.shared.get', { key: 'dir' })
+    expect(unreadable).toMatchObject({ ok: false, error: { code: 'UNKNOWN', message: 'The shared value dir could not be read.' } })
+    writeFileSync(join(kbDir, 'plugins/example.hello/big.json'), `"${'x'.repeat(4 * 1024 * 1024)}"`)
+    expect(await calls.call(1, 't1', 'storage.shared.get', { key: 'big' })).toMatchObject({ ok: false, error: { code: 'LIMIT', message: 'The shared value big is larger than 4 MB (the file was edited by hand?).' } })
   })
 
   it('only the tab in front may touch the clipboard, open tabs, ask the assistant or open a save dialog', async () => {
@@ -589,8 +595,31 @@ describe('plugin tabs and calls', () => {
       const b = (await calls.call(1, 't1', 'ui.createFile', { suggestedName: 'b.csv' })) as { value: string }
       expect(await calls.call(1, 't1', 'file.write', { handle: b.value, text: 'x' })).toMatchObject({ ok: false, error: { code: 'UNKNOWN', message: 'The file could not be written, so it was closed.' } })
       expect(await calls.call(1, 't1', 'file.write', { handle: b.value, text: 'x' })).toMatchObject({ ok: false, error: { code: 'INVALID' } })
+      // The usual catch block (abort, or close) after a failed write works quietly; abort removes what was written.
+      expect(existsSync(join(dir, 'b.csv'))).toBe(true)
+      expect(await calls.call(1, 't1', 'file.abort', { handle: b.value })).toEqual({ ok: true })
+      expect(existsSync(join(dir, 'b.csv'))).toBe(false)
+      expect(await calls.call(1, 't1', 'file.abort', { handle: b.value })).toMatchObject({ ok: false, error: { code: 'INVALID' } })
     } finally {
       spy.mockRestore()
+    }
+    const spy2 = vi.spyOn(proto, 'appendFile').mockRejectedValue(Object.assign(new Error('EIO'), { code: 'EIO' }))
+    try {
+      const c = (await calls.call(1, 't1', 'ui.createFile', { suggestedName: 'c.csv' })) as { value: string }
+      expect(await calls.call(1, 't1', 'file.write', { handle: c.value, text: 'x' })).toMatchObject({ ok: false, error: { code: 'UNKNOWN' } })
+      expect(await calls.call(1, 't1', 'file.close', { handle: c.value })).toEqual({ ok: true })
+      expect(existsSync(join(dir, 'c.csv'))).toBe(true)
+      // Remembered for a while only (16 per tab): the oldest is forgotten.
+      const handles: string[] = []
+      for (let i = 0; i < 17; i++) {
+        const h = (await calls.call(1, 't1', 'ui.createFile', { suggestedName: `f${i}.csv` })) as { value: string }
+        await calls.call(1, 't1', 'file.write', { handle: h.value, text: 'x' })
+        handles.push(h.value)
+      }
+      expect(await calls.call(1, 't1', 'file.close', { handle: handles[0] })).toMatchObject({ ok: false, error: { code: 'INVALID' } })
+      expect(await calls.call(1, 't1', 'file.close', { handle: handles[16] })).toEqual({ ok: true })
+    } finally {
+      spy2.mockRestore()
     }
   })
 

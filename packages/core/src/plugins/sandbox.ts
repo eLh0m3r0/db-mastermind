@@ -125,7 +125,7 @@ const PRELUDE = `(() => {
     });
     return PromiseCtor.resolve()
       .then(() => tool.run(parse(inputJson), ctx))
-      .then((v) => (typeof v === 'string' ? v : v === undefined ? '' : stringify(v)));
+      .then((v) => (typeof v === 'string' ? v : v === undefined ? 'The tool returned nothing.' : stringify(v)));
   };
   return { list, call };
 })()`
@@ -197,7 +197,9 @@ class Sandbox {
     }
     if (e && typeof e === 'object') {
       const o = e as { name?: unknown; message?: unknown }
-      const text = `${typeof o.name === 'string' ? o.name : 'Error'}: ${typeof o.message === 'string' ? o.message : ''}`
+      // A plain Error is its message; another kind keeps its name (a TypeError tells the model what went wrong).
+      const message = typeof o.message === 'string' ? o.message : ''
+      const text = typeof o.name === 'string' && o.name !== 'Error' ? `${o.name}: ${message}` : message || 'Error'
       if (/out of memory/i.test(text)) return `Stopped: the tool used more than ${Math.round(this.limits.memoryBytes / 1024 / 1024)} MB of memory.`
       if (/interrupted/i.test(text)) return 'Stopped: the tool ran too long.'
       return text.slice(0, 2000)
@@ -356,7 +358,9 @@ async function runSandboxTool(options: Parameters<typeof callSandboxTool>[0], li
       if (!result.ok) throw new SandboxError(result.message)
       const text = result.text
       if (text.length <= limits.resultChars) return text
-      return `${text.slice(0, limits.resultChars)}\n… (cut at ${limits.resultChars} characters: ask the tool for fewer rows or columns, or a narrower filter)`
+      // The notice counts too: what reaches the model is never longer than resultChars.
+      const notice = `\n… (cut at ${limits.resultChars} characters: ask the tool for fewer rows or columns, or a narrower filter)`
+      return text.slice(0, Math.max(0, limits.resultChars - notice.length)) + notice
     } finally {
       clearTimeout(timer)
       options.signal?.removeEventListener('abort', onAbort)

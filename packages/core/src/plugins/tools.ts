@@ -171,14 +171,16 @@ function pluginTool(source: PluginToolSource, short: string, name: string, descr
           }
           for (const outcome of outcomes) ctx.onExecuted?.(outcome)
           const failed = outcomes.find((x) => x.error)
-          if (failed?.error) throw new Error(connectionFailure(failed.error) ?? modelError(ctx, failed.error))
+          // (The tool sees the database's message; `ERROR: ` is added once, when an error leaves the tool.)
+          if (failed?.error) throw new Error(connectionFailure(failed.error) ?? modelError(ctx, failed.error).replace(/^ERROR: /, ''))
           const result = outcomes[0]?.results?.find((r) => r.fields.length) ?? outcomes[0]?.results?.[0]
           if (!result) return { columns: [], rows: [], truncated: false, durationMs: outcomes[0]?.durationMs ?? 0 }
           return pluginResult(result, maxRows)
         },
         async schema(raw: unknown) {
           const o = (raw ?? {}) as Record<string, unknown>
-          for (const k of Object.keys(o)) if (k !== 'refresh') throw new Error(`Unknown schema option ${k}`)
+          // A tool reads what the app knows of the schema; it can't ask for a fresh read (the user's explorer does).
+          if (Object.keys(o).length) throw new Error('db.schema() in a tool takes no options.')
           try {
             return pluginSchema(await ctx.db.schema(ctx.connectionId))
           } catch (err) {

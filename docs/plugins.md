@@ -163,10 +163,12 @@ with the `dbmastermind-mcp` npm package: `npm install -g dbmastermind-mcp`.
   "homepage": "https://example.com/migration-history",
   "minAppVersion": "1.6.0",
   "permissions": ["read", "ai-tools"],
-  "locales": { "cs": { "name": "Historie migrací", "views.migrations.title": "Migrace" } },
+  "locales": { "cs": { "name": "Historie migrací", "views.migrations.title": "Migrace", "views.history.title": "Historie migrací" } },
   "contributes": {
     "views": [
       { "id": "migrations", "title": "Migrations", "entry": "index.html", "scope": "connection",
+        "when": { "tables": [{ "columns": ["installed_rank", "version", "script", "checksum", "success"] }] } },
+      { "id": "history", "title": "Migration history", "entry": "index.html", "scope": "table",
         "when": { "tables": [{ "columns": ["installed_rank", "version", "script", "checksum", "success"] }] } }
     ],
     "actions": [
@@ -178,27 +180,31 @@ with the `dbmastermind-mcp` npm package: `npm install -g dbmastermind-mcp`.
 }
 ```
 
-(The action needs a view `history` too; the full file is in the example.)
+(Here only Flyway's table; the example's own `plugin.json` lists the shapes of EF Core, Rails, Django and more.)
 
 | Field | What it is |
 |---|---|
-| `id` | Lower case letters, digits, `.` and `-`, 3 to 64 characters, starting with a letter or digit. It names the plugin's folder, storage and frame, so never change it: a new id is a new plugin. Use a prefix of your own (`acme.order-inspector`). |
+| `id` | Lower case letters, digits, `.` and `-`, 3 to 64 characters, and a valid host name: every part between dots starts and ends with a letter or digit, no part starts with `xn--`, and the last part is not a number (`acme.tools2` is fine, `acme.2` is not). It names the plugin's folder, storage and frame, so never change it: a new id is a new plugin. Use a prefix of your own (`acme.order-inspector`). |
 | `name`, `description`, `author`, `homepage` | Shown in Settings and in the install dialog. |
-| `version` | Semver (`1.2.0`). Installing a higher version is an update, a lower one is said plainly as going back. |
+| `version` | Semver (`1.2.0`, `2.0.0-beta.1`; a number in a pre-release has no leading zero: `1.0.0-rc.01` is refused). Installing a higher version is an update, a lower one is said plainly as going back. |
 | `apiVersion` | `0`. A plugin for a newer API is refused with "needs a newer DB Mastermind". |
 | `minAppVersion` | Optional; an older app refuses the plugin the same way. |
-| `permissions` | `read`: query the connection it is opened on. `ai-tools`: give the assistant and agents tools (needed with `contributes.tools`). The install dialog says both in words. An unknown permission refuses the install. |
+| `permissions` | `read`: query the connection it is opened on. `ai-tools`: give the assistant and agents tools; listing it is optional, because `contributes.tools` implies it, and the install dialog names it either way. The install dialog says each in words. An unknown permission refuses the install. |
 | `locales` | Per language (`cs`, `de`, …): `name`, `description`, `views.<id>.title`, `actions.<id>.title`. Your page's own text is yours: the page is told the app's language. |
 | `contributes.views` | Screens; see below. |
 | `contributes.actions` | Menu items that open a view with something in hand. |
-| `contributes.tools` | `entry` (one JavaScript file), `prefix` (`[a-z][a-z0-9_]{1,23}`) and an optional `when`. |
+| `contributes.tools` | `entry` (one JavaScript file), `prefix` (`[a-z][a-z0-9_]{1,23}`) and an optional `when`; without one the tools apply wherever one of your views applies (see [when](#when)). |
 | `icon` (views, actions) | A lower-case name, kept for later: version 0 shows the plugin icon for every entry. |
 
-Unknown fields are refused, so a typo in `when` can't make a view show everywhere.
+Unknown fields are refused, so a typo in `when` can't make a view show everywhere (`$schema` is allowed, for your
+editor). View and action ids are lower case letters, digits, `_` and `-` (up to 64). A view's `entry` is an `.html`
+file; the tools' `entry` a `.js` file.
 
 ### when
 
-Where a view, an action or the tools apply. Every part you give must hold; no `when` means everywhere.
+Where a view, an action or the tools apply. Every part you give must hold; no `when` means everywhere — except for
+`contributes.tools`: tools without their own `when` apply where any of your views applies (and everywhere if one of
+your views has no `when`), so a plugin whose views need a migration table doesn't offer its tools on every database.
 
 ```json
 "when": {
@@ -217,7 +223,8 @@ Where a view, an action or the tools apply. Every part you give must hold; no `w
 - `products`: what the server reports as its product.
 - `tables`: holds when at least one table or view fits one shape. A shape lists `columns` that must all exist (any
   case) and may add `name` and `schema`, patterns with `*` and `?` (any case). Use `name` when the columns alone are
-  too plain: a table with just `version` is Rails' only when it is called `schema_migrations`.
+  too plain: a table with just `version` is Rails' only when it is called `schema_migrations`. A shape may also be
+  only a `name` (`{ "name": "flyway_schema_history" }`: that table, whatever its columns); it needs one of the two.
 
 ## Views, actions and AI tools
 
@@ -253,19 +260,26 @@ dbm.tools.register({
     if (!table) return 'There is no customers table on this connection.'
     const quote = (name) => '"' + name.replaceAll('"', '""') + '"'
     const from = table.schema ? quote(table.schema) + '.' + quote(table.name) : quote(table.name)
-    const limit = Math.max(1, Math.min(Number(input.limit) || 20, 100))
+    const limit = Math.max(1, Math.min(Math.floor(Number(input.limit)) || 20, 100))
     const r = await ctx.db.query('SELECT name, email FROM ' + from + ' WHERE vip = :vip ORDER BY name', { params: { vip: true }, maxRows: limit })
     return { customers: r.rows.map(([name, email]) => ({ name, email })), more: r.truncated }
   },
 })
 ```
 
-- The public name is `<prefix>_<name>` (here `hello_vip_customers`). A name the built-in tools, the team's SQL tools
-  or another plugin already use is left out; `dbm plugin check` warns about it.
-- `ctx` has `connection`, `matches`, `language`, `db.query(sql, { params, maxRows })`, `db.schema()` and
-  `storage.shared.get(key)` (read only).
-- Return a string, or anything else and it is sent as JSON. A failed query throws an `Error` whose message says why
-  (for example "Only reads are allowed here (read-only): a statement starting with DELETE is not.").
+- The public name is `<prefix>_<name>` (here `hello_vip_customers`; `name` is lower case letters, digits and `_`,
+  starting with a letter, up to 39). A name the built-in tools, the team's SQL tools or another plugin already use is
+  left out, with a warning in Settings → Plugins; `dbm plugin check` warns only about the built-in tools' names (it
+  can't know your colleagues' team tools or their other plugins).
+- `description` is required (up to 2,000 characters); `inputSchema` is a JSON schema of `type: "object"` of at most
+  16 KB (none: no input). At most 64 tools per plugin.
+- `ctx` has `connection`, `matches`, `language`, `db.query(sql, { params, maxRows })` (`maxRows` 1,000 by default,
+  at most 5,000), `db.schema()` (what the app knows; no options) and `storage.shared.get(key)` (read only; `null`
+  when the value is not there).
+- Return a string, or anything else and it is sent as JSON; returning nothing sends "The tool returned nothing.". A
+  failed query throws an `Error` whose message says why (for example "Only reads are allowed here (read-only): a
+  statement starting with DELETE is not."). Catch it to answer something better; an error your tool doesn't catch
+  reaches the model as `ERROR: <message>`.
 - Write descriptions for the model: what the tool answers and when to use it.
 - Each call gets a fresh sandbox: nothing is kept between calls. The tools run the same way in the app's assistant,
   in the app's MCP endpoint and in `dbmastermind-mcp --plugin <folder or file>`.
@@ -286,7 +300,7 @@ A value the app can't receive (a function, a DOM node, a class instance with met
 | `TIMEOUT` / `CANCELLED` | The deadline passed, or your `signal` aborted. |
 | `DISCONNECTED` | Not connected, and the call didn't connect (see `db.query`). The message says what kind of failure it was (can't be reached, sign-in refused, TLS…) but never the host, user or port: the user sees the details in the app. |
 | `PERMISSION` | Not allowed here (a permission the plugin lacks, a gesture from a tab in the background, AI off). |
-| `LIMIT` | Over a limit (rows, sizes, rates; see [Limits](#limits)). |
+| `LIMIT` | Over a limit (sizes, rates, open files; see [Limits](#limits)). `maxRows` and `timeoutMs` above their maximum are lowered to it, not refused. |
 | `INVALID` | A bad argument. |
 | `UNKNOWN` | Anything else (a fixed message; the details are in the app's log). |
 
@@ -319,16 +333,23 @@ Cancel with an `AbortSignal`:
 ```js
 const controller = new AbortController()
 cancelButton.onclick = () => controller.abort()
-try {
-  await dbm.db.query(sql, { signal: controller.signal })
-} catch (err) {
-  if (err.code === 'CANCELLED') return
-  throw err
+
+async function load() {
+  try {
+    return await dbm.db.query(sql, { signal: controller.signal })
+  } catch (err) {
+    if (err.code === 'CANCELLED') return undefined
+    throw err
+  }
 }
 ```
 
-- `maxRows`: 1,000 by default, at most 50,000; `truncated` says more existed.
-- `timeoutMs`: 30 s by default, at most 5 minutes. The statement is stopped on the server at the deadline.
+- `maxRows`: a whole number from 1; 1,000 by default; more than 50,000 is taken as 50,000. `truncated` says more
+  existed.
+- `timeoutMs`: whole milliseconds from 100; 30 s by default; more than 5 minutes is taken as 5 minutes. The statement
+  is stopped on the server at the deadline.
+- `params`: names are `[A-Za-z_][A-Za-z0-9_]*` (up to 63 characters), values text, numbers, `true`/`false` or
+  `null`; numbers and booleans are bound as text (`'42'`, `'true'`), which every engine compares with its columns.
 - At most 3 plugin statements run on one connection at a time; the rest wait their turn.
 - A tab in front connects its connection when needed. A tab in the background doesn't (`DISCONNECTED`), and neither
   does any tab on a connection the user disconnected: "Disconnected by you: connect it again in the app".
@@ -343,7 +364,7 @@ const flyway = tables.find((t) => t.name === 'flyway_schema_history')
 //   indexes: [{ name, columns, unique }], foreignKeys: [{ columns, references: { schema?, table, columns } }] }
 ```
 
-What the app's explorer knows; `refresh: true` reads it again.
+What the app's explorer knows; `refresh: true` reads it again. (In an AI tool, `ctx.db.schema()` takes no options.)
 
 ### dbm.ui
 
@@ -373,6 +394,12 @@ if (file) {
 }
 ```
 
+`abort()` closes the file and deletes what was written. A write that fails (the disk is full) closes the file
+itself; `close()` and `abort()` after it still answer without an error, so the `catch` above works as written.
+
+`setTitle`, `toast` and `state.set` return nothing: there is no promise to wait for, and a refusal (a title that is
+empty, too many toasts) is written to the developer tools' console.
+
 `copyText`, `askAssistant`, `openQuery`, `openTable`, `openView` and `createFile` work only from the tab in front of
 a focused window (`PERMISSION` otherwise): a tab in the background can't change the clipboard or open tabs. Call them
 from a click. `askAssistant` is `PERMISSION` when AI is off for the connection or it shares only its schema with AI.
@@ -396,6 +423,9 @@ See [Storage and sharing with the team](#storage-and-sharing-with-the-team).
 dbm.state.set({ table: 'mig.flyway_schema_history' })   // saved with the tab
 const saved = (await dbm.ready).state                    // comes back when the app restores its tabs
 ```
+
+`context.state` is the value saved when the page loaded; it doesn't change while the page runs, so keep your own
+copy of what you set.
 
 ### dbm.on
 
@@ -439,8 +469,9 @@ a plugin. Copy, paste, cut, undo, select all and find stay in your page.
 | `storage.shared` | The connection's knowledge base, `plugins/<plugin id>/<key>.json` | Everybody who shares that knowledge base (a team folder, a Git repository) |
 | `dbm.state` | With the tab | You, when the app restores its tabs |
 
-Keys are letters, digits, `.`, `_` and `-` (up to 64, starting with a letter or digit); values are JSON up to 1 MB.
-`storage.shared.available` is false when the connection has no knowledge base.
+Keys are letters, digits, `.`, `_` and `-` (up to 64, starting with a letter or digit, no two dots in a row); values
+are JSON up to 1 MB. Each store on this computer holds at most 10,000 keys. `storage.shared.available` is false when
+the connection has no knowledge base (then its calls answer `LIMIT`).
 
 **Validate everything you read back.** `context.state` and stored values may come from an older version of your
 plugin or from a colleague (a shared value is a file anyone with access to the knowledge base can edit). Check the
@@ -459,6 +490,7 @@ const table = typeof saved?.table === 'string' ? saved.table : undefined
 | Statements at once | 3 per connection (the rest wait); 20 per tab waiting or running |
 | SQL text / parameters | 1,000,000 characters / 256 parameters |
 | A stored value / a plugin's local data | 1 MB of JSON / 32 MB |
+| Keys | 10,000 per store on this computer |
 | `payload` and `state` | 256 KB of JSON each |
 | Values in general | JSON data, nested at most 64 deep |
 | `copyText` | 16 MB |
@@ -466,7 +498,7 @@ const table = typeof saved?.table === 'string' ? saved.table : undefined
 | `openQuery` / `openTable` / `openView` | 10 per 10 s per tab |
 | `toast` | 5 per 10 s per tab (more are dropped); 300 characters |
 | `setTitle` | 80 characters |
-| An AI tool call | 40 statements, 5,000 rows each, 128 MB of memory, 60 s of JavaScript, 180 s in all, an answer of at most 100,000 characters; at most 4 tool calls run at once |
+| An AI tool call | 40 statements, 5,000 rows each, 128 MB of memory, 60 s of JavaScript, 180 s in all, an answer of at most 100,000 characters (a longer one is cut, the notice included); at most 4 tool calls run at once |
 | A package | 32 MB packed, 128 MB unpacked, 4,000 files, 32 MB per file, `plugin.json` 256 KB |
 
 ## What a plugin can't do
@@ -544,11 +576,13 @@ Its `build.mjs` bundles the view as a module with `/@dbm/sdk.js` left external, 
 - **To a person:** send the `.dbmplugin`. They install it with *Settings → Plugins → Install plugin…*, by dropping it
   on the window or by opening it with the app; the dialog names what it may do.
 - **To a team:** put it in the team folder's `plugins/` folder ([team-folder.md](team-folder.md)). Everybody sees it
-  under *From your team* with Install (or Update when yours is newer), and a notice once per version; nothing is
-  installed until each person clicks.
+  under *From your team* with Install (or Update when yours is newer), and a notice once per package file (a changed
+  file is announced again); nothing is installed until each person clicks.
 - **To an organization:** list it in `managed.json` with its SHA-256; it is installed for everybody, can't be
   removed, and a file that doesn't match the hash is refused ([managed-config.md](managed-config.md)).
-- **Updates:** raise `version` and hand out the new file. Installing it keeps the plugin's data.
+- **Updates:** raise `version` and hand out the new file. Installing it keeps the plugin's data, and a plugin you
+  turned off stays off.
+- **Removing** a plugin loaded from a folder leaves the folder alone (only the app's record of it goes).
 
 ## Versions
 
@@ -581,8 +615,8 @@ tab, where the user reads it and runs it.
 **Why is my view not in the menu?** Its `when` doesn't hold for that connection or table. `dbm plugin check` prints
 it; compare the column names with the table's.
 
-**Why did my AI tool disappear?** Its name is taken (a built-in tool, a team SQL tool or another plugin's); `dbm
-plugin check` warns. Choose another `prefix` or `name`.
+**Why did my AI tool disappear?** Its name is taken (a built-in tool, a team SQL tool or another plugin's); Settings
+→ Plugins says so, and `dbm plugin check` warns about the built-in tools' names. Choose another `prefix` or `name`.
 
 **Does a plugin work in the MCP server?** Its AI tools do: in the app's endpoint, in the `--mcp` child agents start
 and in `dbmastermind-mcp --plugin`. Views need the app.

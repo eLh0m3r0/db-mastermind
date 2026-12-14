@@ -27,7 +27,7 @@ import {
   type ServerInfo,
   type StatementOutcome,
 } from '@dbmastermind/core'
-import { jsonData, readCall, type PluginArgs, type PluginMethod } from './call-table'
+import { jsonData, PLUGIN_VALUE_LIMITS, readCall, type PluginArgs, type PluginMethod } from './call-table'
 import { LocalStore, type LocalScope } from './local-store'
 import { ConnectionQueue } from './queue'
 import type { LoadedPlugin, PluginRegistry } from './registry'
@@ -81,14 +81,16 @@ interface TabRuntime extends OpenPluginTab {
   closed: AbortController
   queries: Map<string, AbortController>
   files: Map<string, { handle: FileHandle; path: string; size: number }>
+  /** Files the app closed after a failed write, by handle: the plugin's close() or abort() that follows still works. */
+  failedFiles: Map<string, string>
   /** Statements waiting or running. */
   pending: number
   opened: number[]
   toasts: number[]
 }
 
-const MAX_OPEN_FILES = 2
-const MAX_TARGET = 256 * 1024
+const MAX_FAILED_FILES = 16
+const MAX_TARGET = PLUGIN_VALUE_LIMITS.payload
 
 /** What a frame may do to the user only from the tab in front: the clipboard, new tabs, the assistant, a save dialog. */
 const IN_FRONT_ONLY = new Set<string>(['ui.copyText', 'ui.askAssistant', 'ui.openQuery', 'ui.openTable', 'ui.openView', 'ui.createFile'])
@@ -103,7 +105,10 @@ export const PLUGIN_TAB_LIMITS = {
   toasts: { count: 5, ms: 10_000 },
   /** One file written through createFile. */
   fileBytes: 4 * 1024 ** 3,
+  /** Files a tab has open at a time. */
+  openFiles: 2,
 }
+const MAX_OPEN_FILES = PLUGIN_TAB_LIMITS.openFiles
 
 /** Records one use at `now` and tells whether it stays within `count` per `ms`. */
 function withinRate(log: number[], limit: { count: number; ms: number }, now = Date.now()): boolean {
@@ -166,7 +171,7 @@ export class PluginCalls {
         matches = []
       }
     }
-    const runtime: TabRuntime = { ...tab, visible: tab.visible === true, target, payload, state, closed: new AbortController(), queries: new Map(), files: new Map(), pending: 0, opened: [], toasts: [] }
+    const runtime: TabRuntime = { ...tab, visible: tab.visible === true, target, payload, state, closed: new AbortController(), queries: new Map(), files: new Map(), failedFiles: new Map(), pending: 0, opened: [], toasts: [] }
     this.tabs.set(tab.tabId, runtime)
     return {
       ok: true,
@@ -296,6 +301,8 @@ export class PluginCalls {
           // Disk full, the file's folder gone…: the file is closed, what was written stays.
           tab.files.delete(w.handle)
           await f.handle.close().catch(() => undefined)
+          tab.failedFiles.set(w.handle, f.path)
+          if (tab.failedFiles.size > MAX_FAILED_FILES) tab.failedFiles.delete(tab.failedFiles.keys().next().value!)
           logFailure('file.write', err)
           throw new PluginCallError('UNKNOWN', 'The file could not be written, so it was closed.')
         }
@@ -304,6 +311,8 @@ export class PluginCalls {
       }
       case 'file.close': {
         const h = (a as PluginArgs<'file.close'>).handle
+        // Already closed after a failed write (the write answered why): nothing more to do.
+        if (tab.failedFiles.delete(h)) return { ok: true }
         const f = this.file(tab, h)
         tab.files.delete(h)
         try {
@@ -316,11 +325,13 @@ export class PluginCalls {
       }
       case 'file.abort': {
         const h = (a as PluginArgs<'file.abort'>).handle
-        const f = this.file(tab, h)
+        const failed = tab.failedFiles.get(h)
+        tab.failedFiles.delete(h)
+        const f = failed === undefined ? this.file(tab, h) : undefined
         tab.files.delete(h)
-        await f.handle.close().catch(() => undefined)
+        await f?.handle.close().catch(() => undefined)
         try {
-          await rm(f.path, { force: true })
+          await rm(failed ?? f!.path, { force: true })
         } catch (err) {
           logFailure('file.abort', err)
           throw new PluginCallError('UNKNOWN', 'The file could not be removed.')
