@@ -15,6 +15,7 @@ import { strToU8, zipSync } from 'fflate'
 import pg from 'pg'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { fileURLToPath } from 'node:url'
 
 const out = process.argv[2] ?? tmpdir()
 const dir = mkdtempSync(join(tmpdir(), 'dbm-ui121-'))
@@ -24,7 +25,7 @@ const check = (label, ok, detail = '') => {
 }
 
 // The example as a package, zipped with its folder around it (as a zip tool makes it).
-const example = new URL('../examples/plugins/hello/', import.meta.url).pathname
+const example = fileURLToPath(new URL('../examples/plugins/hello/', import.meta.url))
 const entries = {}
 for (const e of readdirSync(example, { recursive: true, withFileTypes: true })) {
   if (e.isFile()) entries[`hello/${relative(example, join(e.parentPath, e.name))}`] = strToU8(readFileSync(join(e.parentPath, e.name), 'utf8'))

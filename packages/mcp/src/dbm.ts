@@ -55,7 +55,9 @@ Exit codes:
 
 plugin check reads a plugin as the app installs it (every check of a package) and lists what it contributes and
 the AI tools its tools file registers (run in the same sandbox as in the app). plugin pack makes a .dbmplugin of a
-folder (default name <id>-<version>.dbmplugin) and reads it back before writing it.
+folder (default name <id>-<version>.dbmplugin) and reads it back before writing it. A plugin whose minAppVersion is
+newer than this dbm gets a note, not a problem: check passes and pack packs it (only loading it in an older app or
+dbmastermind-mcp --plugin refuses it).
 
 export writes code for the model's tables: a Prisma schema, a Drizzle schema, SQLAlchemy models or TypeScript
 types. The database is the connection's, or for a .dbml file the one its Project block names (database_type),
@@ -384,17 +386,27 @@ async function exportModel(o: Options, db: DatabaseService, io: DbmIo): Promise<
   return 0
 }
 
+/** dbm's own version (the package's), which `minAppVersion` is compared with. */
+export function dbmVersion(): string | undefined {
+  try {
+    return (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version?: string }).version
+  } catch {
+    return undefined
+  }
+}
+
 async function plugin(o: Options, io: DbmIo): Promise<number> {
   const [sub, path] = o.positional
   if (!path || (sub !== 'check' && sub !== 'pack')) throw new Error('Usage: dbm plugin check <folder or .dbmplugin> | dbm plugin pack <folder> [--out file]')
   if (sub === 'pack') {
-    const { bytes, manifest, sha256 } = await packPluginFolder(path)
+    // (A plugin for a newer app is packed: its author may build for the next release. Only loading refuses it.)
+    const { bytes, manifest, sha256, notes } = await packPluginFolder(path, { appVersion: dbmVersion() })
     const target = o.out ?? `${manifest.id}-${manifest.version}.dbmplugin`
     writeFileSync(target, bytes)
-    io.stderr(`${manifest.name} ${manifest.version} → ${resolve(target)} (${(bytes.length / 1024).toFixed(1)} KB)\nsha256 ${sha256}\n`)
+    io.stderr(`${manifest.name} ${manifest.version} → ${resolve(target)} (${(bytes.length / 1024).toFixed(1)} KB)\nsha256 ${sha256}\n${notes.map((n) => `Note: ${n}\n`).join('')}`)
     return 0
   }
-  const r = await checkPlugin(path)
+  const r = await checkPlugin(path, { appVersion: dbmVersion() })
   const lines: string[] = []
   if (r.manifest) {
     const m = r.manifest
@@ -412,6 +424,7 @@ async function plugin(o: Options, io: DbmIo): Promise<number> {
   }
   for (const p of r.problems) lines.push(`Problem: ${p}`)
   for (const w of r.warnings) lines.push(`Warning: ${w}`)
+  for (const n of r.notes) lines.push(`Note: ${n}`)
   lines.push(r.ok ? 'OK' : r.problems.length ? 'The plugin can’t be installed.' : 'The plugin installs, with the warnings above.')
   await io.stdout(`${lines.join('\n')}\n`)
   return r.ok ? 0 : 1

@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { strToU8, zipSync } from 'fflate'
 import pg from 'pg'
+import { fileURLToPath } from 'node:url'
 
 const out = process.argv[2] ?? tmpdir()
 const dir = mkdtempSync(join(tmpdir(), 'dbm-ui123-'))
@@ -20,7 +21,7 @@ const check = (label, ok, detail = '') => {
 }
 
 // The example, built as its author builds it, then zipped into the team folder.
-const example = new URL('../examples/plugins/migration-history/', import.meta.url).pathname
+const example = fileURLToPath(new URL('../examples/plugins/migration-history/', import.meta.url))
 if (!existsSync(join(example, 'node_modules'))) {
   console.log('FAIL run `npm ci` in examples/plugins/migration-history first')
   process.exit(1)

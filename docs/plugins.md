@@ -535,8 +535,9 @@ Its `build.mjs` bundles the view as a module with `/@dbm/sdk.js` left external, 
 
 ## Packing and handing it out
 
-- **Pack:** `dbm plugin pack <folder> [--out file]` or **Pack…** in Settings. The same folder gives the same bytes;
-  the command prints the file's SHA-256.
+- **Pack:** `dbm plugin pack <folder> [--out file]` or **Pack…** in Settings. The same folder gives the same bytes
+  on any computer; the command prints the file's SHA-256. A plugin whose `minAppVersion` is newer than your `dbm`
+  is packed with a note (you may be building for the next release); an older app won't load it.
 - **To a person:** send the `.dbmplugin`. They install it with *Settings → Plugins → Install plugin…*, by dropping it
   on the window or by opening it with the app; the dialog names what it may do.
 - **To a team:** put it in the team folder's `plugins/` folder ([team-folder.md](team-folder.md)). Everybody sees it

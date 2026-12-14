@@ -16,10 +16,16 @@ import { MANIFEST_FILE, packagePathProblem, parsePluginManifest, type ManifestCh
 
 export class PluginPackageError extends Error {
   override name = 'PluginPackageError'
+  /** The manifest's problems one by one, when it was the manifest that failed (the message joins them). */
+  readonly problems?: string[]
+  constructor(message: string, problems?: string[]) {
+    super(message)
+    if (problems) this.problems = problems
+  }
 }
 
-const refuse = (message: string): never => {
-  throw new PluginPackageError(message)
+const refuse = (message: string, problems?: string[]): never => {
+  throw new PluginPackageError(message, problems)
 }
 
 export interface PluginFiles {
@@ -77,7 +83,7 @@ function manifestOf(bytes: Uint8Array, options: ManifestCheckOptions): PluginMan
     return refuse('plugin.json is not UTF-8 text.')
   }
   const result = parsePluginManifest(text, options)
-  if ('problems' in result) refuse(`plugin.json: ${result.problems.join(' ')}`)
+  if ('problems' in result) refuse(`plugin.json: ${result.problems.join(' ')}`, result.problems)
   return (result as { manifest: PluginManifest }).manifest
 }
 

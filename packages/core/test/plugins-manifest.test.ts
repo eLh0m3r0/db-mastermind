@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compareVersions, globMatches, isPluginId, localizedManifest, matchToolsWhen, matchWhen, packagePathProblem, parsePluginManifest, tableMatchesWhen, toolsWhen, whenMayHold, type PluginManifest } from '../src/index.js'
+import { compareVersions, globMatches, isPluginId, isSemver, localizedManifest, matchToolsWhen, matchWhen, packagePathProblem, parsePluginManifest, tableMatchesWhen, toolsWhen, whenMayHold, type PluginManifest } from '../src/index.js'
 
 const base = {
   id: 'example.migration-history',
@@ -156,6 +156,14 @@ describe('plugin manifest', () => {
     expect(compareVersions('1.0.0-beta.2', '1.0.0')).toBeLessThan(0)
     expect(compareVersions('1.0.0-beta.10', '1.0.0-beta.2')).toBeGreaterThan(0)
     expect(compareVersions('1.0.0+a', '1.0.0+b')).toBe(0)
+  })
+
+  it('semantic versions: numeric pre-release identifiers without leading zeros; build metadata as it is', () => {
+    for (const v of ['1.0.0', '1.0.0-0', '1.0.0-beta.1', '1.0.0-beta.10', '1.0.0-0a', '1.0.0-01a', '1.0.0-rc-1', '1.0.0-x.7.z.92', '1.0.0+001', '1.0.0-beta+exp.sha.5114f85', '1.0.0-alpha.0']) expect(isSemver(v), v).toBe(true)
+    for (const v of ['1.0.0-beta.01', '1.0.0-01', '1.0.0-00', '1.0.0-alpha.00.1', '01.0.0', '1.0', '1.0.0-', '1.0.0-beta..1', '1.0.0+']) expect(isSemver(v), v).toBe(false)
+    const base = { id: 'example.v', name: 'V', apiVersion: 0, contributes: { views: [] } }
+    expect(parsePluginManifest(JSON.stringify({ ...base, version: '1.0.0-beta.01' }))).toMatchObject({ problems: [expect.stringMatching(/version/)] })
+    expect(parsePluginManifest(JSON.stringify({ ...base, version: '1.0.0', minAppVersion: '1.6.0-rc.01' }))).toMatchObject({ problems: [expect.stringMatching(/minAppVersion/)] })
   })
 })
 

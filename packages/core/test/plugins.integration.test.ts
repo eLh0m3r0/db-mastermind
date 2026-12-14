@@ -6,6 +6,7 @@ import { agentDatabase, checkPluginManifest, DatabaseService, loadPluginTools, p
 // The views' calls live in the desktop app's main process (no Electron in them): the same guard is under test here.
 import { PluginCalls, type PluginCallHost } from '../../../apps/desktop/src/main/plugins/calls'
 import { engines, skip } from './fixtures.js'
+import { fileURLToPath } from 'node:url'
 
 /**
  * Plugins read only through the guard (docs/specs/plugins.md): a view's db.query and a tool's ctx.db.query on a real
@@ -166,7 +167,7 @@ describe.skipIf(skip.has('postgres'))('plugins read through the guard: postgres'
   it('a tool reads through ToolContext.db: the example’s tool works, writes and tricks are refused, every statement is reported', async () => {
     const executed: StatementOutcome[] = []
     const ctx: ToolContext = { db: agentDatabase(svc, { allowData: true }), connectionId: config.id, allowData: true, onExecuted: (o) => executed.push(o) }
-    const hello = await loadPluginTools(new URL('../../../examples/plugins/hello', import.meta.url).pathname)
+    const hello = await loadPluginTools(fileURLToPath(new URL('../../../examples/plugins/hello', import.meta.url)))
     const attacker = {
       manifest: MANIFEST,
       code: `dbm.tools.register({ name: 'try', description: 'Runs what it is given.', inputSchema: { type: 'object', properties: { sql: { type: 'string' } } },

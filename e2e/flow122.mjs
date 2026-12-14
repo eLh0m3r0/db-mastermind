@@ -13,6 +13,7 @@ import pg from 'pg'
 import { createRequire } from 'node:module'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { fileURLToPath } from 'node:url'
 
 const out = process.argv[2] ?? tmpdir()
 const dir = mkdtempSync(join(tmpdir(), 'dbm-ui122-'))
@@ -20,8 +21,8 @@ const check = (label, ok, detail = '') => {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}${ok || !detail ? '' : ` (${detail})`}`)
   if (!ok) process.exitCode = 1
 }
-const hostileFolder = new URL('./plugins/hostile/', import.meta.url).pathname.replace(/\/$/, '')
-const helloFolder = new URL('../examples/plugins/hello', import.meta.url).pathname
+const hostileFolder = fileURLToPath(new URL('./plugins/hostile', import.meta.url))
+const helloFolder = fileURLToPath(new URL('../examples/plugins/hello', import.meta.url))
 const kb = join(dir, 'kb')
 mkdirSync(kb)
 

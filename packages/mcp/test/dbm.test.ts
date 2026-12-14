@@ -191,3 +191,27 @@ describe('dbm errors (npm package testing)', () => {
     expect(r.stderr).toMatch(/the folder .*no-such-folder does not exist/)
   })
 })
+
+describe('dbm plugin', () => {
+  it('a plugin for a newer app: check notes it and passes, pack packs it, from a folder and from the archive', async () => {
+    const { cpSync } = await import('node:fs')
+    const { fileURLToPath } = await import('node:url')
+    const plugin = join(dir, 'newer')
+    cpSync(fileURLToPath(new URL('../../../examples/plugins/hello', import.meta.url)), plugin, { recursive: true })
+    const manifest = JSON.parse(readFileSync(join(plugin, 'plugin.json'), 'utf8')) as Record<string, unknown>
+    writeFileSync(join(plugin, 'plugin.json'), JSON.stringify({ ...manifest, minAppVersion: '99.0.0' }))
+    const version = (JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8')) as { version: string }).version
+    const note = `Note: It needs DB Mastermind 99.0.0 or newer; this dbm is ${version}.`
+    const folder = await dbm('plugin', 'check', plugin)
+    expect(folder.code).toBe(0)
+    expect(folder.stdout).toContain(note)
+    expect(folder.stdout).toMatch(/\nOK\n$/)
+    const out = join(dir, 'newer.dbmplugin')
+    const packed = await dbm('plugin', 'pack', plugin, '--out', out)
+    expect(packed.code).toBe(0)
+    expect(packed.stderr).toContain(note)
+    const archive = await dbm('plugin', 'check', out)
+    expect(archive.code).toBe(0)
+    expect(archive.stdout).toContain(note)
+  })
+})

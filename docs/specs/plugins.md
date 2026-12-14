@@ -117,9 +117,14 @@ unpacked package) and `<data>/plugin-data/<id>/` (its storage).
 - `dbm plugin check <folder or .dbmplugin>` (packages/mcp, `core/plugins/check.ts`) reads a plugin with every check
   of an install, lists the manifest's problems one by one, the views and actions, and the AI tools its tools file
   registers (run in the sandbox, as the app does; a name the built-in tools use is left out with a warning);
-  exit code 1 for a problem or a warning. `dbm plugin pack <folder> [--out file]` packs the files the folder reader
-  accepts in a stable order with a fixed date (the same folder gives the same bytes), reads the result back as an
-  install would, and prints its SHA-256 (what `managed.json` pins).
+  exit code 1 for a problem or a warning. A folder's and an archive's manifest problems are the same lines
+  (`PluginPackageError.problems`). `dbm plugin pack <folder> [--out file]` packs the files the folder reader
+  accepts in a stable order with a fixed date made of local fields (fflate writes the zip's DOS date from local
+  fields, so the same folder gives the same bytes in every time zone), reads the result back as an install would,
+  and prints its SHA-256 (what `managed.json` pins). Both compare `minAppVersion` with dbm's own version: a plugin
+  that needs a newer app gets a note ("needs DB Mastermind 99.0.0 or newer; this dbm is 1.6.0"), not a problem —
+  `check` passes and `pack` packs it, since an author may build for the next release; only the app and
+  `dbmastermind-mcp --plugin` refuse to load it.
 - Dropping a `.dbmplugin` on the window, or opening one with the app, starts the same install.
 - Before anything is copied, a dialog shows the name, author, version, the description and the permissions in
   words, and says: "A plugin is code from its author. Install only plugins you trust." Installing over the same id
