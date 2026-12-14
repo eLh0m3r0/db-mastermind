@@ -12,6 +12,8 @@ export interface ConfirmOptions {
   message?: string
   /** Statements or items the action touches, shown as a monospace list. */
   items?: string[]
+  /** Sentences shown as an ordinary bulleted list (what a plugin may do), not as code. */
+  list?: string[]
   /** The button that does it, named after the action ("Delete", "Run", "Discard"), never "OK". */
   confirmLabel: string
   /** Destructive: red button and a warning icon. */
@@ -124,7 +126,7 @@ export function ConfirmDialog() {
             {ask.warning}
           </div>
         )}
-        {ask?.message && <p className="text-fg-muted">{ask.message}</p>}
+        {ask?.message && <p className="whitespace-pre-line text-fg-muted">{ask.message}</p>}
         {ask?.text &&
           (ask.text.multiline ? (
             <Textarea
@@ -161,6 +163,13 @@ export function ConfirmDialog() {
             />
           ))}
         {ask?.text?.multiline && <p className="text-[11px] text-fg-faint">{t('Enter to send · Shift+Enter for a new line')}</p>}
+        {!!ask?.list?.length && (
+          <ul className="list-disc pl-5 text-[12.5px] text-fg-muted">
+            {ask.list.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        )}
         {!!ask?.items?.length && (
           <pre className="max-h-48 overflow-auto rounded-md bg-subtle p-2.5 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap select-text">
             {ask.items.join('\n')}

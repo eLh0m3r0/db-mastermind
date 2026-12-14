@@ -169,7 +169,7 @@ async function confirmAndInstall(info: PluginPackageInfo, install: () => Promise
     const ok = await confirmAction({
       title,
       message: [m.description, `${m.author ? `${m.author} · ` : ''}${t('version {version}', { version })}${info.kind === 'folder' ? ` · ${t('used from its folder (development)')}` : ''}`].filter(Boolean).join('\n'),
-      items: m.permissions.length ? m.permissions.map(permissionText) : [t('Nothing but showing its own screens')],
+      list: m.permissions.length ? m.permissions.map(permissionText) : [t('Nothing but showing its own screens')],
       warning: t('A plugin is code from its author. Install only plugins you trust.'),
       confirmLabel: info.change === 'update' ? t('Update') : info.change === 'downgrade' ? t('Install the older version') : t('Install'),
     })
