@@ -147,6 +147,17 @@ unpacked package) and `<data>/plugin-data/<id>/` (its storage).
 - `allowPlugins: false`: no plugin loads, the Plugins section says the organization turned plugins off.
 - `allowedPlugins`: only these ids may be installed or run.
 
+### Team folder
+
+`<team folder>/plugins/*.dbmplugin` are **offered**, never installed (`main/plugins/team-offers.ts`): Settings →
+Plugins lists them under "From your team" — read with every check of an install, at most 50, plain files directly
+in that folder (no link, no subfolder) — with Install for a new one or Update when its version is higher than the
+installed one ("Installed" when the same, "Older than the installed version" without a button; the organization's
+refusals as for a file). Installing goes by the file's name and the SHA-256 the dialog showed (a file changed since
+is refused). A notice ("Your team offers plugins: …", with Show) appears once per package hash
+(`<data>/plugin-team-seen.json`). Anyone who can write to a shared folder must not get to run code on a colleague's
+computer without that colleague's click — the same rule as for `passwordCommand`. Tests: plugins-team.test.ts.
+
 ## Running a view
 
 A plugin tab (`kind: 'plugin'` with `pluginId`, `viewId`, `target?`, `payload?`, `state?`) shows
@@ -390,7 +401,7 @@ dbm.tools.register({
 | Manifest types, validation, `when` matching, package reading and limits | `packages/core/src/plugins/` (`manifest.ts`, `when.ts`, `package.ts`) |
 | Tool sandbox, `pluginTools(plugins, …)` → `DbTool[]` | `packages/core/src/plugins/tools.ts`, `sandbox.ts` |
 | `dbm plugin check` / `pack` | `packages/core/src/plugins/check.ts`, `packages/mcp/src/dbm.ts` |
-| Registry, install/remove, managed plugins, storage, the protocol, request and navigation blocking, `pluginCall` | `apps/desktop/src/main/plugins/` |
+| Registry, install/remove, managed and team plugins, storage, the protocol, request and navigation blocking, `pluginCall` | `apps/desktop/src/main/plugins/` |
 | The API's types as plugins see them | `packages/plugin-sdk/dbm.d.ts` (served as `@dbm/dbm.d.ts`, copied into the template) |
 | SDK and theme served to frames | `packages/plugin-sdk/sdk.js`, `theme.css` (generated) |
 | Tab, frame, relay, menus, palette, Settings → Plugins | `apps/desktop/src/renderer/src/features/plugins/` |

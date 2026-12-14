@@ -1,11 +1,11 @@
 import { create } from 'zustand'
 import { matchWhen, tableMatchesWhen, whenFacts, type CellValue, type SchemaSnapshot, type TableInfo } from '@dbmastermind/core/browser'
-import type { PluginInfo, PluginListing, PluginTarget } from '@shared/api'
+import type { PluginInfo, PluginListing, PluginPackageInfo, PluginTarget, PluginTeamOffer } from '@shared/api'
 import { api, bridge } from '@/lib/api'
 import { t } from '@/lib/i18n'
 import { errorMessage } from '@/lib/utils'
 import { confirmAction, askChoice } from '@/components/ui/ConfirmDialog'
-import { toast } from '@/store/ui'
+import { toast, useUi } from '@/store/ui'
 import { useConnections } from '@/store/connections'
 import { useWorkspace } from '@/store/workspace'
 
@@ -27,6 +27,7 @@ export const usePlugins = create<PluginsState>((set) => ({
     try {
       const listing = await api.listPlugins()
       set((s) => ({ listing, version: s.version + 1 }))
+      announceTeamOffers(listing.team?.offers ?? [])
     } catch {
       set({ listing: { plugins: [], turnedOff: false, managedProblems: [] } })
     }
@@ -41,9 +42,11 @@ export function watchPlugins(): () => void {
   if (listening) return () => {}
   listening = true
   const off = bridge.on('plugins:changed', () => void usePlugins.getState().load())
+  const offTeam = bridge.on('team:changed', () => void usePlugins.getState().load())
   return () => {
     listening = false
     off()
+    offTeam()
   }
 }
 
@@ -114,10 +117,41 @@ export function permissionText(permission: string): string {
   return permission
 }
 
+const announced = new Set<string>()
+
+/** Once per package hash (kept in main), a plugin the team folder offers that is new or newer here is announced. */
+function announceTeamOffers(offers: PluginTeamOffer[]) {
+  const fresh = offers.filter((o) => o.newHash && o.sha256 && !announced.has(o.sha256) && !o.refusal && (o.change === 'new' || o.change === 'update'))
+  if (!fresh.length) return
+  for (const o of fresh) announced.add(o.sha256!)
+  const names = fresh.map((o) => `${o.manifest.name} ${o.manifest.version}`).join(', ')
+  toast({
+    kind: 'info',
+    message: t('Your team offers plugins: {names}', { names }),
+    detail: t('Nothing is installed until you choose to: Settings → Plugins, From your team.'),
+    action: { label: t('Show'), run: () => useUi.getState().set({ modal: { kind: 'settings', section: 'plugins' } }) },
+  })
+  void api.markTeamPluginsSeen(fresh.map((o) => o.sha256!)).catch(() => {})
+}
+
+/** A plugin the team folder offers: the same dialog as a file, then installed by its name there. */
+export async function installTeamOffer(offer: PluginTeamOffer): Promise<boolean> {
+  return confirmAndInstall(offer, () => api.installTeamPlugin(offer.file, offer.sha256!))
+}
+
 /** Install plugin… / Load from folder… / a dropped or opened .dbmplugin: checked, shown, then installed. */
 export async function installPlugin(path: string): Promise<boolean> {
   try {
     const info = await api.inspectPlugin(path)
+    return await confirmAndInstall(info, () => api.installPlugin(path, info.sha256))
+  } catch (err) {
+    toast({ kind: 'error', message: t('The plugin could not be installed'), detail: errorMessage(err) })
+    return false
+  }
+}
+
+async function confirmAndInstall(info: PluginPackageInfo, install: () => Promise<unknown>): Promise<boolean> {
+  try {
     if (info.refusal) {
       toast({ kind: 'error', message: t('This plugin can’t be installed'), detail: t(info.refusal) })
       return false
@@ -140,7 +174,7 @@ export async function installPlugin(path: string): Promise<boolean> {
       confirmLabel: info.change === 'update' ? t('Update') : info.change === 'downgrade' ? t('Install the older version') : t('Install'),
     })
     if (!ok) return false
-    await api.installPlugin(path, info.sha256)
+    await install()
     await usePlugins.getState().load()
     toast({ kind: 'success', message: t('{name} is installed', { name: m.name }) })
     return true

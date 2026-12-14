@@ -17,7 +17,9 @@ import { getSettings } from '../settings'
 import { aiAccess } from '../ai-access'
 import { checkChosenPath, rememberChosenPath } from '../chosen-paths'
 import { dataPath } from '../storage'
+import { teamDir } from '../team'
 import { isUserDisconnected } from '../user-disconnected'
+import { SeenTeamPlugins, teamPluginOffers, teamPluginPath } from './team-offers'
 
 /** A test run's window never takes the focus (DBM_E2E_BACKGROUND, development builds only): it counts as focused. */
 const e2eBackground = !app.isPackaged && !!process.env.DBM_E2E_BACKGROUND
@@ -42,6 +44,8 @@ export function pluginPolicy(): PluginPolicy {
 
 let registry: PluginRegistry | undefined
 let managedProblems: string[] = []
+
+const seenTeamPlugins = () => new SeenTeamPlugins(dataPath('plugin-team-seen.json'))
 
 export function pluginRegistry(): PluginRegistry {
   registry ??= new PluginRegistry({ dataDir: dataPath(), appVersion: app.getVersion(), policy: pluginPolicy, watchFolders: !process.argv.includes('--mcp') })
@@ -204,7 +208,25 @@ function info(p: LoadedPlugin): PluginInfo {
 
 export const pluginApi = {
   async listPlugins(): Promise<PluginListing> {
-    return { plugins: pluginRegistry().list().map(info), turnedOff: !pluginPolicy().allowPlugins, managedProblems }
+    const turnedOff = !pluginPolicy().allowPlugins
+    const dir = teamDir()
+    const team = dir && !turnedOff ? await teamPluginOffers(dir, pluginRegistry(), seenTeamPlugins().read()) : undefined
+    const language = getSettings().language ?? 'en'
+    return {
+      plugins: pluginRegistry().list().map(info),
+      turnedOff,
+      managedProblems,
+      ...(team ? { team: { problems: team.problems, offers: team.offers.map((o) => ({ ...o, manifest: localizedManifest(o.manifest, language) })) } } : {}),
+    }
+  },
+  async installTeamPlugin(file: string, sha256: string): Promise<PluginInfo> {
+    const dir = teamDir()
+    if (!dir) throw new PluginRefusedError('There is no team folder.')
+    if (typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(sha256)) throw new PluginRefusedError('Check the plugin again before installing it.')
+    return info(await pluginRegistry().installFile(await teamPluginPath(dir, String(file)), sha256))
+  },
+  async markTeamPluginsSeen(hashes: string[]): Promise<void> {
+    seenTeamPlugins().add(hashes)
   },
   async choosePluginSource(kind: 'file' | 'folder'): Promise<string | null> {
     const window = BrowserWindow.getFocusedWindow()

@@ -795,6 +795,10 @@ export interface MastermindApi {
   reloadPlugin(id: string): Promise<void>
   /** A development folder's plugin packed into a .dbmplugin the user saves (null: cancelled). */
   packPlugin(id: string): Promise<{ path: string; sha256: string } | null>
+  /** Installs a plugin the team folder offers, by its file name; `sha256` is what the user was shown. */
+  installTeamPlugin(file: string, sha256: string): Promise<PluginInfo>
+  /** The "your team offers" notice was shown for these package hashes. */
+  markTeamPluginsSeen(hashes: string[]): Promise<void>
   /** Registers a plugin tab (again after a reload) and gives its frame's URL and context. */
   pluginOpenTab(tab: { tabId: string; pluginId: string; viewId: string; connectionId: string; target?: PluginTarget; payload?: unknown; state?: unknown; visible?: boolean }): Promise<PluginTabOpened>
   /** A call of a plugin frame, relayed as it came: main checks everything. */
@@ -1135,6 +1139,8 @@ export const API_METHODS = [
   'setPluginEnabled',
   'reloadPlugin',
   'packPlugin',
+  'installTeamPlugin',
+  'markTeamPluginsSeen',
   'pluginOpenTab',
   'pluginCall',
   'pluginCloseTab',
@@ -1183,6 +1189,16 @@ export interface PluginListing {
   turnedOff: boolean
   /** Managed plugins that could not be installed. */
   managedProblems: string[]
+  /** What the team folder's plugins/ offers (only with a team folder). */
+  team?: { offers: PluginTeamOffer[]; problems: string[] }
+}
+
+/** A `.dbmplugin` in `<team folder>/plugins/`: offered, installed only by the user's click. */
+export interface PluginTeamOffer extends PluginPackageInfo {
+  /** Its file name in the team's plugins folder (how it is installed). */
+  file: string
+  /** Its package hash has not been announced on this computer yet. */
+  newHash: boolean
 }
 
 export interface PluginPackageInfo {

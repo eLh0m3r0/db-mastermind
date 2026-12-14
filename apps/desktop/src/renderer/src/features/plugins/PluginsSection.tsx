@@ -1,12 +1,12 @@
 import { FolderOpen, Package, Puzzle, RefreshCw, Trash2 } from 'lucide-react'
-import type { PluginInfo } from '@shared/api'
+import type { PluginInfo, PluginTeamOffer } from '@shared/api'
 import { Button } from '@/components/ui/Button'
 import { Checkbox } from '@/components/ui/Input'
 import { api } from '@/lib/api'
 import { useT } from '@/lib/i18n'
 import { errorMessage } from '@/lib/utils'
 import { toast } from '@/store/ui'
-import { chooseAndInstall, permissionText, removePlugin, usePlugins } from './plugins'
+import { chooseAndInstall, installTeamOffer, permissionText, removePlugin, usePlugins } from './plugins'
 
 /** Settings → Plugins: what is installed, from where, what it may do; install, switch off, remove. */
 export function PluginsSection() {
@@ -43,7 +43,63 @@ export function PluginsSection() {
           ))}
         </div>
       )}
+      {listing.team && (listing.team.offers.length > 0 || listing.team.problems.length > 0) && (
+        <>
+          <h3 className="mt-2 text-[12.5px] font-medium">{t('From your team')}</h3>
+          <p className="text-[12px] text-fg-muted">{t('Plugins in the team folder. Nothing is installed until you choose to.')}</p>
+          {listing.team.problems.map((problem) => (
+            <div key={problem} className="rounded-md border border-danger/40 bg-danger/10 px-3 py-2 text-[12px]">
+              {t('A plugin in the team folder can’t be used:')} <span className="font-mono">{problem}</span>
+            </div>
+          ))}
+          <div className="flex flex-col gap-3">
+            {listing.team.offers.map((o) => (
+              <TeamOfferRow key={o.file} offer={o} />
+            ))}
+          </div>
+        </>
+      )}
     </>
+  )
+}
+
+function TeamOfferRow({ offer: o }: { offer: PluginTeamOffer }) {
+  const t = useT()
+  const m = o.manifest
+  const status =
+    o.refusal !== undefined
+      ? t(o.refusal)
+      : o.change === 'same'
+        ? t('Installed')
+        : o.change === 'downgrade'
+          ? t('Older than the installed version {version}', { version: o.installed?.version ?? '' })
+          : o.change === 'update'
+            ? t('Version {version} is installed', { version: o.installed?.version ?? '' })
+            : undefined
+  return (
+    <div data-team-plugin={o.file} className="flex flex-col gap-1.5 rounded-md border border-line p-3">
+      <div className="flex items-baseline gap-2">
+        <Puzzle size={13} className="shrink-0 self-center text-fg-faint" />
+        <span className="text-[13px] font-medium">{m.name}</span>
+        <span className="text-[12px] text-fg-faint">{m.version}</span>
+        {m.author && <span className="text-[12px] text-fg-muted">· {m.author}</span>}
+        <span className="ml-auto font-mono text-[11.5px] text-fg-faint">{o.file}</span>
+      </div>
+      {m.description && <p className="text-[12.5px] text-fg-muted">{m.description}</p>}
+      <ul className="list-disc pl-5 text-[12px] text-fg-muted">
+        {m.permissions.map((perm) => (
+          <li key={perm}>{permissionText(perm)}</li>
+        ))}
+      </ul>
+      <div className="mt-1 flex items-center gap-3">
+        {status && <span className="text-[12px] text-fg-muted">{status}</span>}
+        {!o.refusal && (o.change === 'new' || o.change === 'update') && (
+          <Button size="xs" className="ml-auto" onClick={() => void installTeamOffer(o)}>
+            {o.change === 'update' ? t('Update') : t('Install')}
+          </Button>
+        )}
+      </div>
+    </div>
   )
 }
 
