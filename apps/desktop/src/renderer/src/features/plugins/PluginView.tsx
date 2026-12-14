@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Puzzle } from 'lucide-react'
-import type { PluginCallAnswer, PluginInstruction, PluginTabOpened } from '@shared/api'
+import { pluginFrameName, type PluginCallAnswer, type PluginInstruction, type PluginTabOpened } from '@shared/api'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { Button } from '@/components/ui/Button'
 import { api } from '@/lib/api'
@@ -41,8 +41,9 @@ export function PluginView({ tab, visible, focused }: { tab: PluginTab; visible:
   const language = useSettings((s) => s.settings?.language)
   const [opened, setOpened] = useState<PluginTabOpened>()
   const [frameKey, setFrameKey] = useState(0)
-  // The frame loaded a page that never answered (the request wall stopped it leaving: Chromium's error page).
-  const [left, setLeft] = useState(false)
+  // The frame loaded a page that never answered: the request wall stopped it leaving (Chromium's error page), or
+  // its own page never loaded the SDK.
+  const [left, setLeft] = useState<false | 'left' | 'no-sdk'>(false)
   const frame = useRef<HTMLIFrameElement>(null)
   const handshake = useRef<ReturnType<typeof setTimeout>>(undefined)
   // Only the tab in front (shown and active) may touch the clipboard, open tabs or dialogs: main keeps this per tab.
@@ -172,7 +173,10 @@ export function PluginView({ tab, visible, focused }: { tab: PluginTab; visible:
     handshake.current = setTimeout(() => {
       port.current?.close()
       port.current = undefined
-      setLeft(true)
+      void api.pluginFrameOnOwnPage(tabRef.current.id).then(
+        (own) => setLeft(own ? 'no-sdk' : 'left'),
+        () => setLeft('left'),
+      )
     }, HANDSHAKE_MS)
     const { theme, highContrast } = look()
     channel.port1.postMessage({
@@ -199,7 +203,7 @@ export function PluginView({ tab, visible, focused }: { tab: PluginTab; visible:
   }
   if (left) {
     return (
-      <EmptyState icon={<Puzzle size={28} />} title={tr('The plugin tried to leave its page and was stopped.')}>
+      <EmptyState icon={<Puzzle size={28} />} title={left === 'no-sdk' ? tr('The plugin’s page did not start: it has to load /@dbm/sdk.js.') : tr('The plugin tried to leave its page and was stopped.')}>
         <Button
           size="sm"
           onClick={() => {
@@ -217,6 +221,7 @@ export function PluginView({ tab, visible, focused }: { tab: PluginTab; visible:
       key={`${tab.id}:${frameKey}`}
       ref={frame}
       title={opened.title}
+      name={pluginFrameName(tab.id)}
       src={opened.url}
       // No allow-same-origin: an opaque origin, no cookies or storage, no reach into the app's page.
       sandbox="allow-scripts allow-forms"

@@ -519,6 +519,16 @@ try {
   await mcp.close()
   check('the database is still unchanged after the tools', (await customers()) === before && Number(await scalar('SELECT last_value AS v FROM shop.customers_id_seq')) < 999999)
 
+  // ---- a page that never loads the SDK is told apart from one that left ----
+  await picker().click()
+  await win.locator('[role="menu"]').getByText('Hostile without the SDK', { exact: true }).click()
+  const noSdk = await win.getByText('The plugin’s page did not start: it has to load /@dbm/sdk.js.').waitFor({ timeout: 10000 }).then(() => true, () => false)
+  check('a page without the SDK: the tab says it did not start (not that it left)', noSdk && (await win.getByText('The plugin tried to leave its page and was stopped.').count()) === 0)
+  await win.getByRole('button', { name: 'Reload' }).click()
+  check('a page without the SDK: Reload loads it and says so again', await win.getByText('The plugin’s page did not start: it has to load /@dbm/sdk.js.').waitFor({ timeout: 10000 }).then(() => true, () => false))
+  await win.keyboard.press('ControlOrMeta+w')
+  await win.waitForTimeout(500)
+
   // ---- a connection whose server is gone: the plugin is told so, never where it was ----
   await win.getByRole('button', { name: 'Home (all connections)' }).click()
   await win.locator('[data-connection="Gone"]').click()

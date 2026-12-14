@@ -568,6 +568,9 @@ doesn't have.
 `event.preventDefault()`. A form that really submits leaves the page, which the app stops: the tab then shows "The
 plugin tried to leave its page and was stopped." with Reload.
 
+**My tab says "The plugin's page did not start".** The page loaded but never loaded the SDK: check that a module script of
+the page has `import dbm from '/@dbm/sdk.js'` and that no script error happens before that import runs. The console of the developer tools shows the error.
+
 **Can a plugin write to the database?** Not in version 0. `dbm.ui.openQuery({ sql })` puts the statement in a query
 tab, where the user reads it and runs it.
 

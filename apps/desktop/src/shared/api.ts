@@ -806,6 +806,8 @@ export interface MastermindApi {
   pluginCloseTab(tabId: string): Promise<void>
   /** Whether a plugin tab is shown: what only the tab in front may do (clipboard, new tabs, dialogs) depends on it. */
   pluginTabVisible(tabId: string, visible: boolean): Promise<void>
+  /** Whether the frame of a plugin tab that never answered is still on its own page (it never loaded the SDK). */
+  pluginFrameOnOwnPage(tabId: string): Promise<boolean>
   /** The statements that took the most time (pg_stat_statements, performance_schema, Query stats, v$sqlstats). */
   topQueries(connectionId: string): Promise<TopQueries>
   /** Table and index sizes and indexes nothing used since the statistics started. */
@@ -1145,6 +1147,7 @@ export const API_METHODS = [
   'pluginCall',
   'pluginCloseTab',
   'pluginTabVisible',
+  'pluginFrameOnOwnPage',
 ] as const satisfies readonly (keyof MastermindApi)[]
 
 // Compile error if a method is added to MastermindApi but not to API_METHODS.
@@ -1241,3 +1244,6 @@ export type PluginInstruction =
   | { kind: 'state'; value: unknown }
 
 export type PluginCallAnswer = { ok: true; value?: unknown; instruction?: PluginInstruction } | { ok: false; error: { code: PluginErrorCode; message: string; position?: number } }
+
+/** The `name` of a plugin tab's frame: main finds the frame by it. */
+export const pluginFrameName = (tabId: string) => `dbm-plugin-tab:${tabId}`

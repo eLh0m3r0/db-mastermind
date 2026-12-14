@@ -338,10 +338,12 @@ Rules main enforces:
   final newline and only when the text changes; contained on the real path and opened no-follow like every
   knowledge base file. A plugin must treat what it reads there as written by somebody else.
 - **state**: JSON of at most 256 KB, saved with the tab.
-- **The page itself**: the SDK answers the handshake (`{ type: 'ready' }`); a frame that loads and does not answer
-  within 3 s left its page (the request wall stopped a navigation and Chromium shows its error page), so the tab
-  shows "The plugin tried to leave its page and was stopped." with Reload instead. A view's page must load
-  `@dbm/sdk.js`.
+- **The page itself**: the SDK answers the handshake (`{ type: 'ready' }`). A frame that loads and does not answer
+  within 3 s is told apart by main (`pluginFrameOnOwnPage`: the frame, found by the `name` the page gives it, is
+  still on `dbm-plugin://<id>/`): on its own page it never loaded the SDK (a static page, a script error before the
+  import), and the tab shows "The plugin's page did not start: it has to load /@dbm/sdk.js."; anywhere else it left
+  its page (the request wall stopped a navigation and Chromium shows its error page), and the tab shows "The plugin
+  tried to leave its page and was stopped." Both with Reload. A view's page must load `@dbm/sdk.js`.
 - **Events**: `theme` (`{ theme, highContrast }`), `language`, `visibility` (`{ visible }`: the tab is in front or
   not, so a plugin can stop refreshing), `connection` (`{ connected }`).
 
@@ -432,7 +434,7 @@ dbm.tools.register({
   caller's limit still wins and a longer one doesn't.
 - **E2E** (`e2e/flow121.mjs`: the examples end to end — install from a file, the view appears only on a matching
   connection, queries, storage, the tab's state after a reload, open as query, a file written through a stubbed
-  dialog, Cancel of a slow read (gone from `pg_stat_activity`), theme switch, removal; `e2e/flow122.mjs`: a hostile plugin (`e2e/plugins/hostile/`), 136 named checks —
+  dialog, Cancel of a slow read (gone from `pg_stat_activity`), theme switch, removal; `e2e/flow122.mjs`: a hostile plugin (`e2e/plugins/hostile/`), 138 named checks —
   every way out of the frame (fetch, XHR, WebSocket, EventSource, sendBeacon, img/script/link of every `rel`, CSS
   `url()`/`@import`/`@font-face`, media, iframe/object/embed, `<a ping>`, forms with and without a target,
   `location`, meta refresh, `window.open`, `top`/`parent.location`, `pushState`, workers, a service worker,
@@ -442,8 +444,8 @@ dbm.tools.register({
   `db.query` (DELETE, setval, two statements, COPY TO PROGRAM, pg_read_file, SET then pg_sleep, DO, CREATE TEMP
   TABLE, LISTEN/NOTIFY, pg_terminate_backend, large objects, dblink), 1,000 queries at once, the in-front rules
   from a background tab, toasts, and leaving the page, and its AI tools writing (DELETE, setval, two statements, COPY TO
-  PROGRAM, pg_sleep) through the `--mcp` child an agent starts, and a connection whose server is gone (`DISCONNECTED`
-  without its host, user or port); a local HTTP server and a UDP socket count everything and
+  PROGRAM, pg_sleep) through the `--mcp` child an agent starts, a connection whose server is gone (`DISCONNECTED`
+  without its host, user or port) and a page that never loads the SDK; a local HTTP server and a UDP socket count everything and
   must see nothing, and the database must be unchanged); `e2e/flow123.mjs`: the TypeScript example built, offered by
   a team folder (notice once, nothing installed before the click), installed and opened on Flyway- and EF Core-shaped
   tables in PostgreSQL, the frame has the focus when its tab is in front, Tab moves into the page, ⌘K from inside

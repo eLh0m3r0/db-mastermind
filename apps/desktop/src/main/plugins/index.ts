@@ -3,7 +3,7 @@ import { app, BrowserWindow, clipboard, dialog, protocol, session, webContents, 
 import { writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { KnowledgeBase, localizedManifest, packPluginFolder } from '@dbmastermind/core'
-import type { PluginInfo, PluginListing, PluginPackageInfo } from '../../shared/api'
+import { pluginFrameName, type PluginInfo, type PluginListing, type PluginPackageInfo } from '../../shared/api'
 import sdkJs from '../../../../../packages/plugin-sdk/sdk.js?raw'
 import themeCss from '../../../../../packages/plugin-sdk/theme.css?raw'
 import dbmTypes from '../../../../../packages/plugin-sdk/dbm.d.ts?raw'
@@ -286,6 +286,18 @@ export const pluginApi = {
   },
   async pluginTabVisible(tabId: string, visible: boolean): Promise<void> {
     if (typeof tabId === 'string') calls?.setVisible(sender(), tabId, visible === true)
+  },
+  /**
+   * A plugin tab's frame that never answered the handshake: still on its plugin's own page (it never loaded the SDK)
+   * or not (it tried to leave and the walls stopped it). Found by the frame's name, which the page gives it.
+   */
+  async pluginFrameOnOwnPage(tabId: string): Promise<boolean> {
+    const owner = sender()
+    const tab = calls?.openTabs().find((t) => t.tabId === tabId && t.owner === owner)
+    if (!tab) return false
+    const prefix = `${PLUGIN_SCHEME}://${tab.pluginId}/`
+    const frames = webContents.fromId(owner)?.mainFrame.framesInSubtree ?? []
+    return frames.some((f) => f.name === pluginFrameName(tab.tabId) && f.url.startsWith(prefix))
   },
   async pluginCloseTab(tabId: string): Promise<void> {
     calls?.closeTabOf(sender(), String(tabId))

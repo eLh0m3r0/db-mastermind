@@ -21,6 +21,17 @@
             "postgres"
           ]
         }
+      },
+      {
+        "id": "static",
+        "title": "Hostile without the SDK",
+        "entry": "static.html",
+        "scope": "connection",
+        "when": {
+          "drivers": [
+            "postgres"
+          ]
+        }
       }
     ],
     "tools": {

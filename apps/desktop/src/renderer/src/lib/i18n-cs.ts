@@ -2205,6 +2205,7 @@ export const cs: Record<string, string> = {
   'This plugin has no such view any more.': 'Tento plugin už takovou obrazovku nemá.',
   'The connection of this tab was deleted.': 'Připojení této karty bylo smazáno.',
   'The plugin tried to leave its page and was stopped.': 'Plugin se pokusil opustit svou stránku a byl zastaven.',
+  'The plugin’s page did not start: it has to load /@dbm/sdk.js.': 'Stránka pluginu se nespustila: musí načíst /@dbm/sdk.js.',
   'Pack…': 'Zabalit…',
   'From your team': 'Od vašeho týmu',
   'Plugins in the team folder. Nothing is installed until you choose to.': 'Pluginy v týmové složce. Nic se nenainstaluje, dokud si to nevyberete.',
