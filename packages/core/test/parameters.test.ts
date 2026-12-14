@@ -28,4 +28,11 @@ describe('query parameters', () => {
     expect(bindParameters('select ?', 'mysql', mysqlDialect, { $1: '5' })).toEqual({ sql: 'select ?', params: ['5'] })
     expect(() => bindParameters('select :x', 'postgres', postgresDialect, {})).toThrow(/Missing value/)
   })
+
+  it('finds only values that were given: :constructor or :toString is never Object.prototype’s', () => {
+    for (const name of ['constructor', 'toString', 'hasOwnProperty', '__proto__']) {
+      expect(() => bindParameters(`select :${name}`, 'postgres', postgresDialect, {}), name).toThrow(/Missing value/)
+    }
+    expect(bindParameters('select :constructor', 'postgres', postgresDialect, { constructor: 'c' } as never)).toEqual({ sql: 'select $1', params: ['c'] })
+  })
 })

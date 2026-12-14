@@ -2204,6 +2204,7 @@ export const cs: Record<string, string> = {
   'This plugin’s files could not be read. Settings → Plugins says why.': 'Soubory tohoto pluginu se nepodařilo přečíst. Proč, uvidíte v Nastavení → Pluginy.',
   'This plugin has no such view any more.': 'Tento plugin už takovou obrazovku nemá.',
   'The connection of this tab was deleted.': 'Připojení této karty bylo smazáno.',
+  'The plugin tried to leave its page and was stopped.': 'Plugin se pokusil opustit svou stránku a byl zastaven.',
   'This plugin can’t be shown.': 'Tento plugin nejde zobrazit.',
   'Open Settings → Plugins': 'Otevřít Nastavení → Pluginy',
   'Your organization does not allow this plugin.': 'Vaše organizace tento plugin nepovoluje.',

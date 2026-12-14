@@ -114,7 +114,8 @@ export function bindParameters(
   for (const o of occurrences) {
     out += sql.slice(last, o.start)
     const key = o.p.kind === 'named' ? o.p.name : `$${o.p.name}`
-    if (!(key in values)) throw new Error(`Missing value for parameter ${o.p.kind === 'named' ? `:${o.p.name}` : o.p.name}`)
+    // (Own keys only: `:constructor` must not find Object.prototype.constructor.)
+    if (!Object.hasOwn(values, key)) throw new Error(`Missing value for parameter ${o.p.kind === 'named' ? `:${o.p.name}` : o.p.name}`)
     bound.push(values[key])
     out += dialect.placeholder(bound.length)
     last = o.end

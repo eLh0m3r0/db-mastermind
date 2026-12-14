@@ -113,9 +113,9 @@ export function pluginParams(value: unknown): Record<string, string | null> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new PluginCallError('INVALID', 'params must be an object of names and values.')
   const entries = Object.entries(value as Record<string, unknown>)
   if (entries.length > PLUGIN_QUERY_LIMITS.maxParams) throw new PluginCallError('LIMIT', `At most ${PLUGIN_QUERY_LIMITS.maxParams} parameters.`)
-  const out: Record<string, string | null> = {}
+  const out = Object.create(null) as Record<string, string | null>
   for (const [k, v] of entries) {
-    if (!/^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(k)) throw new PluginCallError('INVALID', `Parameter names are letters, digits and _: ${JSON.stringify(k).slice(0, 70)}.`)
+    if (k === '__proto__' || !/^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(k)) throw new PluginCallError('INVALID', `Parameter names are letters, digits and _: ${JSON.stringify(k).slice(0, 70)}.`)
     if (v === null) out[k] = null
     else if (typeof v === 'string') out[k] = v
     else if (typeof v === 'number' && Number.isFinite(v)) out[k] = String(v)

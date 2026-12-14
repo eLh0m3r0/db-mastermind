@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { agentDatabase, checkPluginManifest, DatabaseService, loadPluginTools, pluginTools, type ConnectionConfig, type PluginManifest, type StatementOutcome, type ToolContext } from '../src/index.js'
 // The views' calls live in the desktop app's main process (no Electron in them): the same guard is under test here.
 import { PluginCalls, type PluginCallHost } from '../../../apps/desktop/src/main/plugins/calls'
@@ -50,7 +50,9 @@ function host(): PluginCallHost {
     connection: () => config,
     serverInfo: (id) => svc.serverInfo(id),
     isOpen: (id) => svc.isOpen(id),
+    userDisconnected: () => false,
     ensureConnected: async () => {},
+    windowFocused: () => true,
     runScript: (id, sql, options) => svc.runScript(id, sql, options),
     schema: (id, refresh) => svc.schema(id, refresh),
     knowledge: () => undefined,
@@ -74,7 +76,7 @@ describe.skipIf(skip.has('postgres'))('plugins read through the guard: postgres'
     await exec(`CREATE TABLE ${S}.counter (v int)`)
     await exec(`INSERT INTO ${S}.counter VALUES (1)`)
     await exec(`CREATE FUNCTION ${S}.bump() RETURNS int LANGUAGE sql AS $$ UPDATE ${S}.counter SET v = v + 1 RETURNING v $$`)
-    const opened = await calls.openTab({ tabId: 'tab', owner: 1, pluginId: MANIFEST.id, viewId: 'main', connectionId: config.id }, () => 'ok')
+    const opened = await calls.openTab({ tabId: 'tab', owner: 1, pluginId: MANIFEST.id, viewId: 'main', connectionId: config.id, visible: true }, () => 'ok')
     expect(opened.ok).toBe(true)
   })
 
@@ -84,9 +86,17 @@ describe.skipIf(skip.has('postgres'))('plugins read through the guard: postgres'
     await svc.disconnectAll()
   })
 
-  it('reads, with parameters bound (never pasted)', async () => {
-    const r = await query(`SELECT name FROM ${S}.customers WHERE vip = :vip AND name = :name`, { params: { vip: true, name: "O'Brien; DROP TABLE x" } })
-    expect(r).toMatchObject({ ok: true, value: { rows: [["O'Brien; DROP TABLE x"]], truncated: false } })
+  it('reads, with parameters bound (never pasted): a value with a quote, a semicolon and -- round-trips, the server gets placeholders', async () => {
+    const driver = svc.driver(config.id)
+    const execute = vi.spyOn(driver, 'execute')
+    const value = "O'Brien; DROP TABLE x -- "
+    await exec(`UPDATE ${S}.customers SET name = '${value.replaceAll("'", "''")}' WHERE email = 'ob@example.com'`)
+    const r = await query(`SELECT name FROM ${S}.customers WHERE vip = :vip AND name = :name`, { params: { vip: true, name: value } })
+    expect(r).toMatchObject({ ok: true, value: { rows: [[value]], truncated: false } })
+    const sent = execute.mock.calls.find(([sql]) => sql.includes(`FROM ${S}.customers WHERE vip`))!
+    execute.mockRestore()
+    expect(sent[0]).toBe(`SELECT name FROM ${S}.customers WHERE vip = $1 AND name = $2`)
+    expect(sent[1]?.params).toEqual(['true', value])
     const all = await query(`SELECT id FROM ${S}.customers ORDER BY id`, { maxRows: 2 })
     expect(all).toMatchObject({ ok: true, value: { truncated: true } })
     expect((all as { value: { rows: unknown[] } }).value.rows).toHaveLength(2)
@@ -164,14 +174,21 @@ describe.skipIf(skip.has('postgres'))('plugins read through the guard: postgres'
     }
     const { tools } = await pluginTools([hello, attacker], { reserved: [], connection: { driver: 'postgres', product: svc.serverInfo(config.id)?.product } })
     const vip = tools.find((t) => t.name === 'hello_vip_customers')!
-    const out = await vip.run(ctx, { limit: 10 })
-    expect(out).toMatch(/ann@example.com|customers/)
-    expect(executed.length).toBeGreaterThan(0)
+    const out = JSON.parse(await vip.run(ctx, { limit: 10 })) as { customers: { name: string; email: string }[]; more: boolean }
+    // The tool picks the first table its `when` matched: the rows must be exactly that table's VIP customers.
+    expect(executed).toHaveLength(1)
+    const from = /FROM ("[^"]+"\."[^"]+")/.exec(executed[0]!.sql)![1]
+    const [direct] = await svc.driver(config.id).execute(`SELECT name, email FROM ${from} WHERE vip ORDER BY name`)
+    expect(out.customers).toEqual(direct!.rows.map(([name, email]) => ({ name, email })))
+    expect(out.customers.length).toBeGreaterThan(0)
+    expect(out.more).toBe(false)
     const tryTool = tools.find((t) => t.name === 'guard_try')!
     for (const sql of [`DELETE FROM ${S}.customers`, `SELECT setval('${S}.seq', 100)`, `SELECT 1; SELECT 2`, `COPY (SELECT 1) TO PROGRAM 'true'`]) {
       expect(await tryTool.run(ctx, { sql }), sql).toMatch(/^refused/)
     }
     expect(await tryTool.run(ctx, { sql: `SELECT ${S}.bump()` })).toMatch(/^refused: .*read-only/)
+    // Every statement that reached the database was reported (the refused ones never did): the vip read and bump().
+    expect(executed.map((o) => o.sql)).toEqual([executed[0]!.sql, `SELECT ${S}.bump()`])
     expect(Number(await scalar(`SELECT count(*) FROM ${S}.customers`))).toBe(3)
     expect(Number(await scalar(`SELECT v FROM ${S}.counter`))).toBe(1)
     // Schema only: no read at all.
@@ -179,3 +196,54 @@ describe.skipIf(skip.has('postgres'))('plugins read through the guard: postgres'
     expect(await tryTool.run(schemaOnly, { sql: 'SELECT 1' })).toMatch(/^refused: .*schema/)
   })
 })
+
+/**
+ * A caller's time limit on the guarded path (tools go through AgentDatabase.read): enforced whatever limit the session
+ * has of its own, and never making a shorter one longer. Two databases of our own with statement_timeout set.
+ */
+describe.skipIf(skip.has('postgres'))('the guarded path keeps the caller’s limit: postgres', () => {
+  const admin = new DatabaseService()
+  const adminConfig: ConnectionConfig = { ...pg, id: 'plugin-it-admin', name: 'admin' }
+  const dbs = { short: 'plugin_it_timeout_short', long: 'plugin_it_timeout_long' }
+  const svc2 = new DatabaseService()
+  const slowRead = (marker: string) => `SELECT count(*) AS ${marker} FROM generate_series(1, 5000000000)`
+
+  beforeAll(async () => {
+    await admin.connect(adminConfig)
+    for (const [kind, name] of Object.entries(dbs)) {
+      await admin.driver(adminConfig.id).execute(`DROP DATABASE IF EXISTS ${name}`)
+      await admin.driver(adminConfig.id).execute(`CREATE DATABASE ${name}`)
+      await admin.driver(adminConfig.id).execute(`ALTER DATABASE ${name} SET statement_timeout = '${kind === 'short' ? '1s' : '60s'}'`)
+      await svc2.connect({ ...pg, id: kind, name: kind, database: name })
+    }
+  })
+
+  afterAll(async () => {
+    await svc2.disconnectAll()
+    for (const name of Object.values(dbs)) await admin.driver(adminConfig.id).execute(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`).catch(() => undefined)
+    await admin.disconnectAll()
+  })
+
+  const timed = async (id: string, timeoutMs: number) => {
+    const db = agentDatabase(svc2, { allowData: true })
+    const started = Date.now()
+    const [outcome] = await db.read(id, slowRead(`limit_${id}`), { timeoutMs })
+    return { ms: Date.now() - started, error: outcome?.error?.message ?? '' }
+  }
+
+  it('a shorter session limit (1 s) still stops the statement first; the caller’s 5 s does not make it longer', async () => {
+    const r = await timed('short', 5000)
+    expect(r.error).toMatch(/statement timeout/i)
+    expect(r.ms).toBeLessThan(3000)
+  })
+
+  it('a longer session limit (60 s) does not win over the caller’s 1.5 s', async () => {
+    const r = await timed('long', 1500)
+    expect(r.error).toMatch(/Stopped after 2 s|Stopped after 1 s|statement timeout|cancel/i)
+    expect(r.ms).toBeLessThan(5000)
+    await new Promise((res) => setTimeout(res, 300))
+    const [active] = await admin.driver(adminConfig.id).execute(`SELECT count(*) FROM pg_stat_activity WHERE state = 'active' AND query LIKE '%limit_long%' AND query NOT LIKE '%pg_stat_activity%'`)
+    expect(Number(active!.rows[0]![0])).toBe(0)
+  })
+})
+

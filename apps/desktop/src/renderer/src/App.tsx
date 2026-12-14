@@ -331,7 +331,7 @@ export function App() {
                 {tab.kind === 'model' && <ModelView tab={tab} focused={focused} />}
                 {tab.kind === 'dashboard' && <DashboardView tab={tab} />}
                 {tab.kind === 'search' && <FindValueView tab={tab} />}
-                {tab.kind === 'plugin' && <PluginView tab={tab} visible={visible} />}
+                {tab.kind === 'plugin' && <PluginView tab={tab} visible={visible} focused={focused} />}
               </div>
               )
             })}

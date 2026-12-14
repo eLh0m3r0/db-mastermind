@@ -47,9 +47,14 @@ function bool(v: unknown, name: string): boolean | undefined {
  */
 export function jsonData(v: unknown, name: string, maxBytes: number): string {
   let nodes = 0
+  // Counted while walking (a lower bound of the JSON's size), so a huge value is refused before it is serialized.
+  let size = 0
+  const tooLarge = () => new PluginCallError('LIMIT', `${name} is larger than ${Math.round(maxBytes / 1024)} KB of JSON.`)
   const walk = (x: unknown, depth: number): void => {
     if (++nodes > 1_000_000) throw new PluginCallError('LIMIT', `${name} is too large.`)
     if (depth > 64) throw new PluginCallError('LIMIT', `${name} is nested more than 64 deep.`)
+    if ((size += 2) > maxBytes) throw tooLarge()
+    if (typeof x === 'string' && (size += x.length) > maxBytes) throw tooLarge()
     if (x === null || typeof x === 'string' || typeof x === 'boolean') return
     if (typeof x === 'number') {
       if (!Number.isFinite(x)) throw new PluginCallError('INVALID', `${name} must be JSON (no NaN or Infinity).`)
@@ -57,8 +62,9 @@ export function jsonData(v: unknown, name: string, maxBytes: number): string {
     }
     if (Array.isArray(x)) return x.forEach((y) => walk(y, depth + 1))
     if (typeof x === 'object' && (Object.getPrototypeOf(x) === Object.prototype || Object.getPrototypeOf(x) === null)) {
-      for (const y of Object.values(x as object)) {
+      for (const [k, y] of Object.entries(x as object)) {
         if (y === undefined) continue
+        if ((size += k.length + 3) > maxBytes) throw tooLarge()
         walk(y, depth + 1)
       }
       return
@@ -136,7 +142,7 @@ export const PLUGIN_METHODS = {
   'ui.setTitle': {
     read(a: Args) {
       fields(a, ['title'], ['title'])
-      const title = cleanName(text(a.title, 'title', 1000)!, 100)
+      const title = cleanName(text(a.title, 'title', 1000)!, 80)
       if (!title) throw new PluginCallError('INVALID', 'title is empty.')
       return { title }
     },

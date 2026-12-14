@@ -98,6 +98,8 @@ window.addEventListener('message', (event) => {
   if (!data || data.type !== 'dbm:init' || !event.ports?.[0]) return
   port = event.ports[0]
   port.onmessage = onPortMessage
+  // The app shows the page only once it answers: a frame that loads without answering left its page.
+  port.postMessage({ type: 'ready' })
   for (const message of queue.splice(0)) port.postMessage(message)
 })
 

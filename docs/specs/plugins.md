@@ -269,19 +269,36 @@ Rules main enforces:
   raised to the deadline for that call, never removed). At most 3 plugin statements run on one connection at a
   time; the rest wait in order (the PostgreSQL pool has six clients and the grid needs some). A closed tab cancels
   its statements. Values are `CellValue`s. Plugin reads are not written to the history (like the grid's own reads).
-  The connection is connected on demand (`ensureConnected`), exactly as for the app's tabs; a connection that needs
-  a password asks the user in the app's own prompt.
+  The connection is connected on demand (`ensureConnected`) only where the app itself would connect, i.e. from the
+  tab in front: a connection the user disconnected answers `DISCONNECTED` ("Disconnected by you: connect it again in
+  the app"), a call from a background tab answers `DISCONNECTED` without connecting, and a call never opens the
+  password prompt (a connection without a usable password answers `DISCONNECTED`; the app's own tab handling asks).
+  Waiting for a connect attempt stops at the call's deadline (the attempt goes on for whoever else waits). A
+  statement that finishes after the deadline or a cancel answers `TIMEOUT` / `CANCELLED`, never rows. At most 20
+  statements of one tab wait or run at a time (`LIMIT`). The guarded path enforces the caller's `timeoutMs` with
+  its own timer on every engine; a shorter limit of the session (`statement_timeout`, `max_execution_time`, a
+  request timeout) still applies first.
 - **Errors** are `{ code, message, position? }` with `code` one of `CANCELLED`, `TIMEOUT`, `REFUSED` (the guard),
   `SQL` (the database's own error), `DISCONNECTED`, `PERMISSION`, `LIMIT`, `INVALID` (a bad argument), `UNKNOWN`.
 - **schema**: the cached snapshot, trimmed to `{ tables: [{ schema, name, kind: 'table' | 'view', comment?,
   rowEstimate?, columns: [{ name, type, nullable, primaryKey, comment? }], indexes: [{ name, columns, unique }],
   foreignKeys: [{ columns, references: { schema?, table, columns } }] }] }`.
+- **The tab in front**: `copyText`, `askAssistant`, `openQuery`, `openTable`, `openView` and `createFile` only
+  from the tab that is shown and active in a window that has the focus (the page reports each plugin tab's state;
+  main keeps it in its own table); otherwise `PERMISSION`. A hidden tab can't replace the clipboard or open tabs.
+- **Rates**: `openQuery` / `openTable` / `openView` at most 10 per 10 s per tab (`LIMIT`); `toast` at most 5 per
+  10 s per tab (the rest are dropped without an error) and at most 300 characters; `setTitle` at most 80
+  characters; both without control characters or bidi overrides. One save dialog at a time.
 - **openQuery / openTable / openView**: only on the tab's own connection; `openView` only views of the same
   plugin; `payload` at most 256 KB of JSON.
+- **Values** (`params`, storage values, `payload`, `state`): JSON data only, walked with their depth (64) and size
+  counted before anything is serialized; keys like `__proto__` and `constructor` stay plain data, and a parameter
+  is found only among the values given (`Object.hasOwn`).
 - **copyText**: at most 16 MB.
 - **createFile**: the app's save dialog decides the path (the plugin only suggests a name, cleaned of path
   separators); the plugin never learns it (it gets an opaque handle). Writes append UTF-8 text, at most 16 MB per
-  write; a file is closed when its tab closes. At most 2 open files per tab.
+  write and 4 GB per file (`LIMIT`); a write that fails (disk full, file gone) closes the file and answers with
+  the reason. A file is closed when its tab closes. At most 2 open files per tab.
 - **askAssistant**: refused with `PERMISSION` when AI is off for the connection (`aiAccess`), and when the
   connection shares only its schema with AI (text from a plugin is row data as far as anyone can tell). Otherwise
   it opens the AI panel with the text in the input; nothing is sent until the user sends it.
@@ -292,6 +309,10 @@ Rules main enforces:
   final newline and only when the text changes; contained on the real path and opened no-follow like every
   knowledge base file. A plugin must treat what it reads there as written by somebody else.
 - **state**: JSON of at most 256 KB, saved with the tab.
+- **The page itself**: the SDK answers the handshake (`{ type: 'ready' }`); a frame that loads and does not answer
+  within 3 s left its page (the request wall stopped a navigation and Chromium shows its error page), so the tab
+  shows "The plugin tried to leave its page and was stopped." with Reload instead. A view's page must load
+  `@dbm/sdk.js`.
 - **Events**: `theme` (`{ theme, highContrast }`), `language`, `visibility` (`{ visible }`: the tab is in front or
   not, so a plugin can stop refreshing), `connection` (`{ connected }`).
 
@@ -339,6 +360,9 @@ dbm.tools.register({
   `contributes.tools` (optional; defaults to the union of the views' `when`) holds for what is known without
   connecting (drivers); the rest of `when` is checked when a tool is called and answered with a sentence the model
   can act on.
+- At most 4 sandboxes run at once in a process; the others wait, and the wait counts toward their 180 s. A call
+  that ends (an answer, a limit, its deadline, the caller giving up through `ToolContext.signal`) cancels its
+  running statement.
 - Limits per call: 128 MB of memory, 1 MB of stack, 60 s of running JavaScript (interrupt handler), 180 s in all,
   40 statements, 5,000 rows per statement, a result of at most 100,000 characters (cut with a note saying how to
   ask for less). A fresh sandbox for every call: nothing is kept between calls or between connections.
@@ -371,7 +395,10 @@ dbm.tools.register({
   stopped, results are cut, names collide safely), `ui-coverage` for the new texts.
 - **Integration** (`packages/core/test/plugins.integration.test.ts`): plugin reads and tool reads on PostgreSQL go
   through the guard (a write, `SELECT setval(…)`, two statements, a `COPY … TO PROGRAM` are refused); parameters
-  bind; the deadline stops `pg_sleep`; the per-connection limit queues.
+  bind (a value with a quote, `;` and `--` round-trips while the server receives `$1`, `$2`); the guard refuses
+  `pg_sleep`, so the deadline is tested with a long `count(*)` over `generate_series`, which must be gone from
+  `pg_stat_activity` afterwards; the per-connection limit queues; a session `statement_timeout` shorter than the
+  caller's limit still wins and a longer one doesn't.
 - **E2E** (`e2e/flow121.mjs`: the examples end to end — install from a file, the view appears only on a matching
   connection, queries, storage, the tab's state after a reload, open as query, a file written through a stubbed
   dialog, theme switch, removal; `e2e/flow122.mjs`: a hostile plugin — `fetch`, `XMLHttpRequest`, `WebSocket`,

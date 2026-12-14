@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { app, BrowserWindow, clipboard, dialog, protocol, session, type WebContents, type WebFrameMain } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, protocol, session, webContents, type WebContents, type WebFrameMain } from 'electron'
 import { KnowledgeBase, localizedManifest } from '@dbmastermind/core'
 import type { PluginInfo, PluginListing, PluginPackageInfo } from '../../shared/api'
 import sdkJs from '../../../../../packages/plugin-sdk/sdk.js?raw'
@@ -15,6 +15,10 @@ import { getSettings } from '../settings'
 import { aiAccess } from '../ai-access'
 import { checkChosenPath, rememberChosenPath } from '../chosen-paths'
 import { dataPath } from '../storage'
+import { isUserDisconnected } from '../user-disconnected'
+
+/** A test run's window never takes the focus (DBM_E2E_BACKGROUND, development builds only): it counts as focused. */
+const e2eBackground = !app.isPackaged && !!process.env.DBM_E2E_BACKGROUND
 
 /**
  * Plugins in the app (docs/specs/plugins.md): the registry, the `dbm-plugin:` scheme, the walls around plugin frames
@@ -71,7 +75,13 @@ function pluginCalls(deps: { db: import('@dbmastermind/core').DatabaseService; e
     connection: (id) => getConnection(id),
     serverInfo: (id) => deps.db.serverInfo(id),
     isOpen: (id) => deps.db.isOpen(id),
+    userDisconnected: isUserDisconnected,
     ensureConnected: deps.ensureConnected,
+    // (A test run's window never takes the focus: development builds only.)
+    windowFocused: (owner) => {
+      const contents = webContents.fromId(owner)
+      return !!contents && (BrowserWindow.fromWebContents(contents)?.isFocused() === true || e2eBackground)
+    },
     runScript: (id, sql, options) => deps.db.runScript(id, sql, options),
     schema: (id, refresh) => deps.db.schema(id, refresh),
     knowledge: knowledgeOf,
@@ -208,6 +218,9 @@ export const pluginApi = {
   async pluginCall(tabId: string, method: string, args: unknown) {
     if (!calls) return { ok: false as const, error: { code: 'UNKNOWN' as const, message: 'Plugins are not ready yet.' } }
     return calls.call(sender(), tabId, method, args)
+  },
+  async pluginTabVisible(tabId: string, visible: boolean): Promise<void> {
+    if (typeof tabId === 'string') calls?.setVisible(sender(), tabId, visible === true)
   },
   async pluginCloseTab(tabId: string): Promise<void> {
     calls?.closeTabOf(sender(), String(tabId))

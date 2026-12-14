@@ -142,6 +142,9 @@ function pluginTool(source: PluginToolSource, short: string, name: string, descr
       }
       const limits = { ...TOOL_LIMITS, ...options.limits }
       const controller = new AbortController()
+      const giveUp = () => controller.abort()
+      ctx.signal?.addEventListener('abort', giveUp, { once: true })
+      if (ctx.signal?.aborted) giveUp()
       let statements = 0
       const host = {
         async query(sql: string, raw: unknown) {
@@ -195,7 +198,9 @@ function pluginTool(source: PluginToolSource, short: string, name: string, descr
       } catch (err) {
         return `ERROR: ${(err as Error).message}`
       } finally {
+        // A call that ended (an answer, a limit, the deadline, the user stopping it) stops its statement too.
         controller.abort()
+        ctx.signal?.removeEventListener('abort', giveUp)
       }
     },
   }

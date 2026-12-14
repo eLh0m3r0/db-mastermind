@@ -27,6 +27,55 @@ export const TOOL_LIMITS = {
 
 export type SandboxLimits = typeof TOOL_LIMITS
 
+/** Tool calls running at once in this process; the others wait, and the wait counts toward their deadline. */
+export const MAX_RUNNING_SANDBOXES = 4
+let running = 0
+const waiting: (() => void)[] = []
+
+/** A place among the running sandboxes, or a SandboxError once `ms` passed or `signal` was aborted while waiting. */
+function sandboxSlot(ms: number, signal?: AbortSignal): Promise<() => void> {
+  const release = () => {
+    const next = waiting.shift()
+    if (next) next()
+    else running--
+  }
+  if (running < MAX_RUNNING_SANDBOXES) {
+    running++
+    return Promise.resolve(once(release))
+  }
+  return new Promise((resolve, reject) => {
+    const go = () => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', stop)
+      resolve(once(release))
+    }
+    const leave = (message: string) => {
+      const i = waiting.indexOf(go)
+      if (i >= 0) waiting.splice(i, 1)
+      signal?.removeEventListener('abort', stop)
+      reject(new SandboxError(message))
+    }
+    const stop = () => {
+      clearTimeout(timer)
+      leave('Stopped.')
+    }
+    const timer = setTimeout(() => leave(`Stopped: the tool waited more than ${Math.round(ms / 1000)} s for other tools to finish.`), ms)
+    signal?.addEventListener('abort', stop, { once: true })
+    waiting.push(go)
+    if (signal?.aborted) stop()
+  })
+}
+
+function once(fn: () => void): () => void {
+  let done = false
+  return () => {
+    if (!done) (done = true), fn()
+  }
+}
+
+/** How many sandboxes run now (tests). */
+export const runningSandboxes = () => running
+
 export class SandboxError extends Error {
   override name = 'SandboxError'
 }
@@ -263,6 +312,16 @@ export async function callSandboxTool(options: {
   signal?: AbortSignal
 }): Promise<string> {
   const limits = { ...TOOL_LIMITS, ...options.limits }
+  const started = Date.now()
+  const release = await sandboxSlot(limits.totalMs, options.signal)
+  try {
+    return await runSandboxTool(options, { ...limits, totalMs: Math.max(1, limits.totalMs - (Date.now() - started)) })
+  } finally {
+    release()
+  }
+}
+
+async function runSandboxTool(options: Parameters<typeof callSandboxTool>[0], limits: SandboxLimits): Promise<string> {
   const { s, internal } = await prepared(options.code, options.filename, options.host, limits)
   try {
     const call = s.vm.getProp(internal, 'call')

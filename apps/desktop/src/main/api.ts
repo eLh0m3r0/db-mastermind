@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs'
+import { markConnected, markUserDisconnected } from './user-disconnected'
 import { homedir } from 'node:os'
 import { mkdir, open, readFile, rm, writeFile } from 'node:fs/promises'
 import { DatabaseSync } from 'node:sqlite'
@@ -276,6 +277,8 @@ export const api: MastermindApi = {
     return db.test(await withCommandPassword(config as ConnectionConfig))
   },
   async connect(id, password, options) {
+    // (The window's background retry is quiet: it is not the user connecting again.)
+    if (!options?.quiet) markConnected(id)
     // Already open (another database's connection opened with a typed password): nothing to ask again.
     const open = !password && db.isOpen(id) ? db.serverInfo(id) : undefined
     if (open) {
@@ -308,6 +311,7 @@ export const api: MastermindApi = {
     return { serverInfo }
   },
   async disconnect(id) {
+    markUserDisconnected(id)
     forgetEditorSessionsOf(id)
     await db.disconnect(id)
   },

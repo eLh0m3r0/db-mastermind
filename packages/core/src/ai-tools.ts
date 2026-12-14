@@ -40,6 +40,8 @@ export interface ToolContext {
    * that waits for Commit / Roll back like a query tab's.
    */
   writeSession?: string
+  /** The call was given up (the user stopped the chat, the agent cancelled the request): stop its statements. */
+  signal?: AbortSignal
 }
 
 export interface JsonSchema {

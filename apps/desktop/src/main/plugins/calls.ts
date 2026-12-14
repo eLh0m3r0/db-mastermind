@@ -47,7 +47,11 @@ export interface PluginCallHost {
   connection(id: string): ConnectionConfig
   serverInfo(id: string): ServerInfo | undefined
   isOpen(id: string): boolean
+  /** Disconnected by the user (and not connected again since): a plugin never brings it back. */
+  userDisconnected(id: string): boolean
   ensureConnected(id: string): Promise<void>
+  /** Whether the window (webContents id) has the focus. */
+  windowFocused(owner: number): boolean
   runScript(id: string, sql: string, options: RunScriptOptions): Promise<StatementOutcome[]>
   schema(id: string, refresh: boolean): Promise<SchemaSnapshot>
   knowledge(id: string): KnowledgeBase | undefined
@@ -68,21 +72,52 @@ export interface OpenPluginTab {
   target?: PluginTarget
   payload?: unknown
   state?: unknown
+  /** Shown in a pane of its window (the page says so as it opens the tab and whenever it changes). */
+  visible?: boolean
 }
 
 interface TabRuntime extends OpenPluginTab {
   closed: AbortController
   queries: Map<string, AbortController>
-  files: Map<string, { handle: FileHandle; path: string }>
+  files: Map<string, { handle: FileHandle; path: string; size: number }>
+  /** Statements waiting or running. */
+  pending: number
+  opened: number[]
+  toasts: number[]
 }
 
 const MAX_OPEN_FILES = 2
 const MAX_TARGET = 256 * 1024
 
+/** What a frame may do to the user only from the tab in front: the clipboard, new tabs, the assistant, a save dialog. */
+const IN_FRONT_ONLY = new Set<string>(['ui.copyText', 'ui.askAssistant', 'ui.openQuery', 'ui.openTable', 'ui.openView', 'ui.createFile'])
+const OPENS_TABS = new Set<string>(['ui.openQuery', 'ui.openTable', 'ui.openView'])
+
+export const PLUGIN_TAB_LIMITS = {
+  /** Statements one tab may have waiting or running: a loop in a frame can't grow main's memory. */
+  pendingStatements: 20,
+  /** openQuery / openTable / openView per window of time. */
+  opens: { count: 10, ms: 10_000 },
+  /** Toasts per window of time; the rest are dropped without an error. */
+  toasts: { count: 5, ms: 10_000 },
+  /** One file written through createFile. */
+  fileBytes: 4 * 1024 ** 3,
+}
+
+/** Records one use at `now` and tells whether it stays within `count` per `ms`. */
+function withinRate(log: number[], limit: { count: number; ms: number }, now = Date.now()): boolean {
+  while (log.length && log[0]! <= now - limit.ms) log.shift()
+  if (log.length >= limit.count) return false
+  log.push(now)
+  return true
+}
+
 export class PluginCalls {
   private tabs = new Map<string, TabRuntime>()
   private queue = new ConnectionQueue(PLUGIN_QUERY_LIMITS.perConnection)
   private stores = new Map<string, LocalStore>()
+  /** A save dialog asked for by a plugin is open (one at a time, whichever tab asked). */
+  private dialogOpen = false
 
   constructor(private readonly host: PluginCallHost) {}
 
@@ -130,7 +165,7 @@ export class PluginCalls {
         matches = []
       }
     }
-    const runtime: TabRuntime = { ...tab, target, payload, state, closed: new AbortController(), queries: new Map(), files: new Map() }
+    const runtime: TabRuntime = { ...tab, visible: tab.visible === true, target, payload, state, closed: new AbortController(), queries: new Map(), files: new Map(), pending: 0, opened: [], toasts: [] }
     this.tabs.set(tab.tabId, runtime)
     return {
       ok: true,
@@ -168,6 +203,17 @@ export class PluginCalls {
     if (this.tabs.get(tabId)?.owner === owner) this.closeTab(tabId)
   }
 
+  /** The page tells whether a tab is shown (switching tabs, splitting, minimising the window). */
+  setVisible(owner: number, tabId: string, visible: boolean): void {
+    const tab = this.tabs.get(tabId)
+    if (tab?.owner === owner) tab.visible = visible
+  }
+
+  /** Shown, in a window that has the focus: the only tab that may touch the clipboard, open tabs or dialogs. */
+  private inFront(tab: TabRuntime): boolean {
+    return tab.visible === true && this.host.windowFocused(tab.owner)
+  }
+
   /** The window's page reloaded or closed: its tabs are gone. */
   closeTabsOf(owner: number): void {
     for (const tab of [...this.tabs.values()]) if (tab.owner === owner) this.closeTab(tab.tabId)
@@ -193,6 +239,12 @@ export class PluginCalls {
 
   private async run<M extends PluginMethod>(tab: TabRuntime, plugin: LoadedPlugin & { manifest: NonNullable<LoadedPlugin['manifest']> }, method: M, args: PluginArgs<M>): Promise<PluginCallAnswer> {
     const a: unknown = args
+    if (IN_FRONT_ONLY.has(method) && !this.inFront(tab)) {
+      throw new PluginCallError('PERMISSION', 'Only the tab in front may do this: this plugin tab is in the background or its window is not active.')
+    }
+    if (OPENS_TABS.has(method) && !withinRate(tab.opened, PLUGIN_TAB_LIMITS.opens)) {
+      throw new PluginCallError('LIMIT', `A plugin may open at most ${PLUGIN_TAB_LIMITS.opens.count} tabs in ${PLUGIN_TAB_LIMITS.opens.ms / 1000} s.`)
+    }
     switch (method) {
       case 'db.query':
         return { ok: true, value: await this.query(tab, a as PluginArgs<'db.query'>) }
@@ -208,6 +260,8 @@ export class PluginCalls {
         return { ok: true, instruction: { kind: 'title', title: (a as PluginArgs<'ui.setTitle'>).title } }
       case 'ui.toast': {
         const t = a as PluginArgs<'ui.toast'>
+        // (Dropped without an error: a plugin that toasts in a loop has nothing to react to.)
+        if (!withinRate(tab.toasts, PLUGIN_TAB_LIMITS.toasts)) return { ok: true }
         return { ok: true, instruction: { kind: 'toast', message: t.message, toastKind: t.kind } }
       }
       case 'ui.openQuery': {
@@ -233,7 +287,17 @@ export class PluginCalls {
       case 'file.write': {
         const w = a as PluginArgs<'file.write'>
         const f = this.file(tab, w.handle)
-        await f.handle.appendFile(w.text, 'utf8')
+        const bytes = Buffer.from(w.text, 'utf8')
+        if (f.size + bytes.length > PLUGIN_TAB_LIMITS.fileBytes) throw new PluginCallError('LIMIT', 'A file is at most 4 GB.')
+        try {
+          await f.handle.appendFile(bytes)
+        } catch (err) {
+          // Disk full, the file's folder gone…: the file is closed, what was written stays.
+          tab.files.delete(w.handle)
+          await f.handle.close().catch(() => undefined)
+          throw new PluginCallError('UNKNOWN', `The file could not be written, so it was closed: ${(err as Error).message.slice(0, 300)}`)
+        }
+        f.size += bytes.length
         return { ok: true }
       }
       case 'file.close': {
@@ -277,10 +341,18 @@ export class PluginCalls {
     return { ok: true }
   }
 
+  /**
+   * Connects on demand only where the app itself would (showing a table tab): never a connection the user
+   * disconnected, never from a tab in the background (a password command or prompt would come out of nowhere).
+   */
   private async connected(tab: TabRuntime) {
+    if (this.host.isOpen(tab.connectionId)) return
+    if (this.host.userDisconnected(tab.connectionId)) throw new PluginCallError('DISCONNECTED', 'Disconnected by you: connect it again in the app.')
+    if (!this.inFront(tab)) throw new PluginCallError('DISCONNECTED', 'Not connected: the plugin’s tab connects when it is in front.')
     try {
       await this.host.ensureConnected(tab.connectionId)
     } catch (err) {
+      if ((err as { code?: string }).code === 'PASSWORD_REQUIRED') throw new PluginCallError('DISCONNECTED', 'Not connected: the connection needs a password. Connect it in the app.')
       throw new PluginCallError('DISCONNECTED', `Not connected: ${(err as Error).message}`)
     }
   }
@@ -294,16 +366,22 @@ export class PluginCalls {
     }
     if (splitStatements(q.sql, driver).filter((s) => s.text.trim()).length !== 1) throw new PluginCallError('REFUSED', 'One statement per query.')
     if (q.queryId && tab.queries.has(q.queryId)) throw new PluginCallError('INVALID', 'A query with this queryId is still running.')
+    if (tab.pending >= PLUGIN_TAB_LIMITS.pendingStatements) throw new PluginCallError('LIMIT', `At most ${PLUGIN_TAB_LIMITS.pendingStatements} queries of one tab may wait or run at a time.`)
+    tab.pending++
     const own = new AbortController()
     const deadline = AbortSignal.timeout(q.timeoutMs)
     const signal = AbortSignal.any([tab.closed.signal, own.signal, deadline])
     if (q.queryId) tab.queries.set(q.queryId, own)
     try {
       const outcomes = await this.queue.run(tab.connectionId, signal, async () => {
-        await this.connected(tab)
+        // (Stops waiting for a shared connect attempt, which goes on for whoever else waits for it.)
+        await untilAborted(this.connected(tab), signal)
         if (signal.aborted) throw signal.reason
         return this.host.runScript(tab.connectionId, q.sql, { readOnly: true, maxRows: q.maxRows, parameterValues: q.params, signal, timeoutMs: q.timeoutMs })
       })
+      // A statement that finished just after the deadline or the tab closing is not an answer any more.
+      if (deadline.aborted) throw new PluginCallError('TIMEOUT', `Stopped after ${Math.round(q.timeoutMs / 1000)} s.`)
+      if (signal.aborted) throw new PluginCallError('CANCELLED', 'Cancelled.')
       const failed = outcomes.find((o) => o.error)
       if (failed?.error) {
         if (deadline.aborted) throw new PluginCallError('TIMEOUT', `Stopped after ${Math.round(q.timeoutMs / 1000)} s.`)
@@ -321,6 +399,7 @@ export class PluginCalls {
       if (signal.aborted) throw new PluginCallError('CANCELLED', 'Cancelled.')
       throw err
     } finally {
+      tab.pending--
       if (q.queryId && tab.queries.get(q.queryId) === own) tab.queries.delete(q.queryId)
     }
   }
@@ -333,12 +412,19 @@ export class PluginCalls {
 
   private async createFile(tab: TabRuntime, suggestedName: string): Promise<string | null> {
     if (tab.files.size >= MAX_OPEN_FILES) throw new PluginCallError('LIMIT', `At most ${MAX_OPEN_FILES} files may be open at a time: close one first.`)
-    const path = await this.host.saveDialog(suggestedName)
+    if (this.dialogOpen) throw new PluginCallError('LIMIT', 'A save dialog is already open.')
+    this.dialogOpen = true
+    let path: string | null
+    try {
+      path = await this.host.saveDialog(suggestedName)
+    } finally {
+      this.dialogOpen = false
+    }
     if (!path) return null
     if (!this.tabs.has(tab.tabId)) return null
     const handle = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0), 0o644)
     const id = randomBytes(12).toString('base64url')
-    tab.files.set(id, { handle, path })
+    tab.files.set(id, { handle, path, size: 0 })
     return id
   }
 
@@ -350,6 +436,19 @@ export class PluginCalls {
     if (op === 'set') return sharedSet(kb, tab.pluginId, a.key, JSON.parse(a.json) as unknown)
     return sharedRemove(kb, tab.pluginId, a.key)
   }
+}
+
+/** `work`, or the signal's reason as soon as it is aborted (`work` itself goes on). */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason)
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(signal.reason)
+    signal.addEventListener('abort', stop, { once: true })
+    work.then(
+      (v) => (signal.removeEventListener('abort', stop), resolve(v)),
+      (e: unknown) => (signal.removeEventListener('abort', stop), reject(e)),
+    )
+  })
 }
 
 /** Every failure as `{ code, message }`; the message of something unexpected is kept short. */

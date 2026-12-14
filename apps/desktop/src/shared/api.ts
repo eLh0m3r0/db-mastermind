@@ -794,10 +794,12 @@ export interface MastermindApi {
   setPluginEnabled(id: string, enabled: boolean): Promise<void>
   reloadPlugin(id: string): Promise<void>
   /** Registers a plugin tab (again after a reload) and gives its frame's URL and context. */
-  pluginOpenTab(tab: { tabId: string; pluginId: string; viewId: string; connectionId: string; target?: PluginTarget; payload?: unknown; state?: unknown }): Promise<PluginTabOpened>
+  pluginOpenTab(tab: { tabId: string; pluginId: string; viewId: string; connectionId: string; target?: PluginTarget; payload?: unknown; state?: unknown; visible?: boolean }): Promise<PluginTabOpened>
   /** A call of a plugin frame, relayed as it came: main checks everything. */
   pluginCall(tabId: string, method: string, args: unknown): Promise<PluginCallAnswer>
   pluginCloseTab(tabId: string): Promise<void>
+  /** Whether a plugin tab is shown: what only the tab in front may do (clipboard, new tabs, dialogs) depends on it. */
+  pluginTabVisible(tabId: string, visible: boolean): Promise<void>
   /** The statements that took the most time (pg_stat_statements, performance_schema, Query stats, v$sqlstats). */
   topQueries(connectionId: string): Promise<TopQueries>
   /** Table and index sizes and indexes nothing used since the statistics started. */
@@ -1133,6 +1135,7 @@ export const API_METHODS = [
   'pluginOpenTab',
   'pluginCall',
   'pluginCloseTab',
+  'pluginTabVisible',
 ] as const satisfies readonly (keyof MastermindApi)[]
 
 // Compile error if a method is added to MastermindApi but not to API_METHODS.

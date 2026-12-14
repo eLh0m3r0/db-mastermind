@@ -551,7 +551,10 @@ export class DatabaseService {
     // reads, or writes #temp tables only, and is rolled back.)
     const ownTimeout = Number((entry.config.options as { requestTimeout?: unknown } | undefined)?.requestTimeout ?? 0)
     const limitMs = ownLimit ?? appUnconfirmedTimeoutMs()
-    const limit = driver === 'mssql' && !ownTimeout ? AbortSignal.timeout(limitMs) : undefined
+    // A caller's own limit is enforced here on every engine: a session limit of the connection's own (statement_timeout,
+    // max_execution_time, requestTimeout) stays and stops a statement sooner when it is shorter, but never makes the
+    // caller's longer.
+    const limit = ownLimit !== undefined ? AbortSignal.timeout(ownLimit) : driver === 'mssql' && !ownTimeout ? AbortSignal.timeout(limitMs) : undefined
     const signal = limit ? (options.signal ? AbortSignal.any([options.signal, limit]) : limit) : options.signal
     try {
       // MySQL's sql_mode decides how its strings read (backslashes, double quotes): asked of this session.

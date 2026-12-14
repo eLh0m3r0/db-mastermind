@@ -1,10 +1,11 @@
 import { mkdtempSync, readFileSync, existsSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { open as openFile } from 'node:fs/promises'
+import { describe, expect, it, vi } from 'vitest'
 import { checkPluginManifest, KnowledgeBase, PLUGIN_ERROR_CODES, ReadOnlyViolationError, type ConnectionConfig, type PluginManifest, type RunScriptOptions, type StatementOutcome } from '@dbmastermind/core'
 import { PLUGIN_METHODS, readCall, jsonData, suggestedFileName } from '../src/main/plugins/call-table'
-import { PluginCalls, type PluginCallHost } from '../src/main/plugins/calls'
+import { PLUGIN_TAB_LIMITS, PluginCalls, type PluginCallHost } from '../src/main/plugins/calls'
 import { LocalStore } from '../src/main/plugins/local-store'
 import { ConnectionQueue } from '../src/main/plugins/queue'
 import { API_METHODS } from '../src/shared/api'
@@ -139,29 +140,39 @@ describe('local storage', () => {
 })
 
 describe('the per-connection queue', () => {
-  it('runs at most three at a time, the rest in order, and a cancelled wait leaves the line', async () => {
+  it('runs at most three at a time and starts the rest in the order they came, one per freed slot; a cancelled wait leaves the line', async () => {
     const q = new ConnectionQueue(3)
-    const order: number[] = []
-    const gates: (() => void)[] = []
+    const started: number[] = []
+    const gates = new Map<number, () => void>()
     const job = (n: number, signal?: AbortSignal) =>
       q.run('c', signal, async () => {
-        order.push(n)
-        await new Promise<void>((r) => gates.push(r))
+        started.push(n)
+        await new Promise<void>((r) => gates.set(n, r))
         return n
       })
+    const tick = () => new Promise((r) => setTimeout(r, 5))
     const cancel = new AbortController()
-    const runs = [job(1), job(2), job(3), job(4, cancel.signal), job(5), q.run('other', undefined, async () => 'other')]
-    await new Promise((r) => setTimeout(r, 10))
-    expect(order).toEqual([1, 2, 3])
-    expect(q.load('c')).toEqual({ running: 3, waiting: 2 })
+    const runs = [job(1), job(2), job(3), job(4, cancel.signal), job(5), job(6), job(7)]
+    const other = q.run('other', undefined, async () => 'other')
+    await tick()
+    expect(started).toEqual([1, 2, 3])
+    expect(q.load('c')).toEqual({ running: 3, waiting: 4 })
+    expect(await other).toBe('other')
     cancel.abort(new Error('stop'))
     await expect(runs[3]).rejects.toThrow('stop')
-    expect(await runs[5]).toBe('other')
-    gates.shift()!()
-    await new Promise((r) => setTimeout(r, 10))
-    expect(order).toEqual([1, 2, 3, 5])
-    while (gates.length) gates.shift()!()
-    await Promise.all([runs[0], runs[1], runs[2], runs[4]])
+    expect(q.load('c')).toEqual({ running: 3, waiting: 3 })
+    // Freeing one slot at a time starts exactly the next one in line, whichever slot was freed.
+    gates.get(2)!()
+    await tick()
+    expect(started).toEqual([1, 2, 3, 5])
+    gates.get(5)!()
+    await tick()
+    expect(started).toEqual([1, 2, 3, 5, 6])
+    gates.get(1)!()
+    await tick()
+    expect(started).toEqual([1, 2, 3, 5, 6, 7])
+    for (const n of [3, 6, 7]) gates.get(n)!()
+    expect(await Promise.all([runs[0], runs[1], runs[2], runs[4], runs[5], runs[6]])).toEqual([1, 2, 3, 5, 6, 7])
     expect(q.load('c')).toEqual({ running: 0, waiting: 0 })
   })
 })
@@ -201,7 +212,9 @@ function fakeHost(over: Partial<PluginCallHost> & { manifest?: PluginManifest; r
     },
     serverInfo: () => ({ product: 'PostgreSQL', version: '17.1' }) as never,
     isOpen: () => true,
+    userDisconnected: () => false,
     ensureConnected: async () => {},
+    windowFocused: () => true,
     runScript: async (id, sql, options): Promise<StatementOutcome[]> => {
       ran.push({ id, sql, options })
       return [{ sql, start: 0, end: sql.length, durationMs: 1, results: [{ fields: [{ name: 'n', dataType: 'int4' }], rows: [[1], [2], [3]], rowCount: 3, durationMs: 1 } as never] }]
@@ -217,7 +230,7 @@ function fakeHost(over: Partial<PluginCallHost> & { manifest?: PluginManifest; r
 }
 
 async function opened(calls: PluginCalls, extra: object = {}) {
-  const r = await calls.openTab({ tabId: 't1', owner: 1, pluginId: 'example.hello', viewId: 'main', connectionId: 'c1', ...extra }, () => 'ok')
+  const r = await calls.openTab({ tabId: 't1', owner: 1, pluginId: 'example.hello', viewId: 'main', connectionId: 'c1', visible: true, ...extra }, () => 'ok')
   if (!r.ok) throw new Error(r.message)
   return r
 }
@@ -295,7 +308,7 @@ describe('plugin tabs and calls', () => {
     await new Promise((r) => setTimeout(r, 20))
     calls.closeTab('t1')
     expect(await closing).toMatchObject({ ok: false, error: { code: 'CANCELLED' } })
-    const down = new PluginCalls(fakeHost({ ensureConnected: async () => Promise.reject(new Error('connect ECONNREFUSED 127.0.0.1:5432')) }).host)
+    const down = new PluginCalls(fakeHost({ isOpen: () => false, ensureConnected: async () => Promise.reject(new Error('connect ECONNREFUSED 127.0.0.1:5432')) }).host)
     await opened(down)
     expect(await down.call(1, 't1', 'db.query', { sql: 'SELECT 1' })).toMatchObject({ ok: false, error: { code: 'DISCONNECTED' } })
     for (const answer of [await down.call(1, 't1', 'nope', {})]) expect(PLUGIN_ERROR_CODES).toContain((answer as { error: { code: string } }).error.code)
@@ -359,5 +372,225 @@ describe('plugin tabs and calls', () => {
     const none = new PluginCalls(fakeHost().host)
     await opened(none)
     expect(await none.call(1, 't1', 'storage.shared.get', { key: 'notes' })).toMatchObject({ ok: false, error: { code: 'LIMIT' } })
+  })
+
+  it('only the tab in front may touch the clipboard, open tabs, ask the assistant or open a save dialog', async () => {
+    let focused = true
+    const copied: string[] = []
+    let dialogs = 0
+    const { host } = fakeHost({ windowFocused: () => focused, copyText: (t) => void copied.push(t), saveDialog: async () => (dialogs++, null) })
+    const calls = new PluginCalls(host)
+    await opened(calls, { visible: false })
+    const gestures: [string, object][] = [
+      ['ui.copyText', { text: 'x' }],
+      ['ui.askAssistant', { text: 'why?' }],
+      ['ui.openQuery', { sql: 'SELECT 1' }],
+      ['ui.openTable', { name: 't' }],
+      ['ui.openView', { viewId: 'detail' }],
+      ['ui.createFile', { suggestedName: 'a.csv' }],
+    ]
+    for (const [method, args] of gestures) expect(await calls.call(1, 't1', method, args), method).toMatchObject({ ok: false, error: { code: 'PERMISSION' } })
+    // Other calls still work in the background (a view keeps loading its data).
+    expect(await calls.call(1, 't1', 'db.query', { sql: 'SELECT 1' })).toMatchObject({ ok: true })
+    calls.setVisible(2, 't1', true)
+    expect(await calls.call(1, 't1', 'ui.copyText', { text: 'x' })).toMatchObject({ ok: false, error: { code: 'PERMISSION' } })
+    calls.setVisible(1, 't1', true)
+    focused = false
+    expect(await calls.call(1, 't1', 'ui.copyText', { text: 'x' })).toMatchObject({ ok: false, error: { code: 'PERMISSION' } })
+    focused = true
+    for (const [method, args] of gestures) expect(await calls.call(1, 't1', method, args), method).toMatchObject({ ok: true })
+    expect(copied).toEqual(['x'])
+    expect(dialogs).toBe(1)
+  })
+
+  it('rate limits: tab-opening calls 10 per 10 s (LIMIT), toasts 5 per 10 s (the rest dropped quietly), texts bounded and cleaned', async () => {
+    vi.useFakeTimers({ now: 1_000_000, toFake: ['Date'] })
+    try {
+      const calls = new PluginCalls(fakeHost().host)
+      await opened(calls)
+      for (let i = 0; i < 10; i++) expect(await calls.call(1, 't1', i % 2 ? 'ui.openTable' : 'ui.openQuery', i % 2 ? { name: 't' } : { sql: 'SELECT 1' })).toMatchObject({ ok: true })
+      expect(await calls.call(1, 't1', 'ui.openView', { viewId: 'detail' })).toMatchObject({ ok: false, error: { code: 'LIMIT' } })
+      vi.setSystemTime(1_000_000 + 10_001)
+      expect(await calls.call(1, 't1', 'ui.openView', { viewId: 'detail' })).toMatchObject({ ok: true, instruction: { kind: 'openView' } })
+      const toasts = []
+      for (let i = 0; i < 8; i++) toasts.push(await calls.call(1, 't1', 'ui.toast', { message: `n${i}` }))
+      expect(toasts.filter((t) => 'instruction' in t && t.instruction)).toHaveLength(5)
+      expect(toasts.every((t) => t.ok)).toBe(true)
+      vi.setSystemTime(1_000_000 + 20_002)
+      const long = (await calls.call(1, 't1', 'ui.toast', { message: `\u202eevil\u0007 ${'x'.repeat(500)}` })) as { instruction: { message: string } }
+      expect(long.instruction.message).toHaveLength(300)
+      expect(long.instruction.message.startsWith('evil x')).toBe(true)
+      const title = (await calls.call(1, 't1', 'ui.setTitle', { title: `\u2066Bank\u2069 ${'y'.repeat(200)}` })) as { instruction: { title: string } }
+      expect(title.instruction.title).toHaveLength(80)
+      expect(title.instruction.title.startsWith('Bank y')).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('one save dialog at a time, whichever tab asks', async () => {
+    let answer: (p: string | null) => void = () => {}
+    const { host } = fakeHost({ saveDialog: () => new Promise((r) => (answer = r)) })
+    const calls = new PluginCalls(host)
+    await opened(calls)
+    await calls.openTab({ tabId: 't2', owner: 1, pluginId: 'example.hello', viewId: 'main', connectionId: 'c1', visible: true }, () => 'ok')
+    const first = calls.call(1, 't1', 'ui.createFile', { suggestedName: 'a.csv' })
+    await new Promise((r) => setTimeout(r, 5))
+    expect(await calls.call(1, 't2', 'ui.createFile', { suggestedName: 'b.csv' })).toMatchObject({ ok: false, error: { code: 'LIMIT' } })
+    answer(null)
+    expect(await first).toEqual({ ok: true, value: null })
+    const again = calls.call(1, 't2', 'ui.createFile', { suggestedName: 'b.csv' })
+    await new Promise((r) => setTimeout(r, 5))
+    answer(null)
+    expect(await again).toEqual({ ok: true, value: null })
+  })
+
+  it('at most 20 statements of one tab wait or run; the 21st is LIMIT, and the count goes down as they end', async () => {
+    const release: (() => void)[] = []
+    const { host } = fakeHost({
+      runScript: async (_id, sql) => {
+        await new Promise<void>((r) => release.push(r))
+        return [{ sql, start: 0, end: 1, durationMs: 1, results: [] }]
+      },
+    })
+    const calls = new PluginCalls(host)
+    await opened(calls)
+    const runs = Array.from({ length: PLUGIN_TAB_LIMITS.pendingStatements }, () => calls.call(1, 't1', 'db.query', { sql: 'SELECT 1' }))
+    await new Promise((r) => setTimeout(r, 5))
+    expect(await calls.call(1, 't1', 'db.query', { sql: 'SELECT 1' })).toMatchObject({ ok: false, error: { code: 'LIMIT' } })
+    // (Three run at a time on a connection: the others wait in its line and count too.)
+    let done = false
+    void Promise.all(runs).then(() => (done = true))
+    while (!done) {
+      for (const r of release.splice(0)) r()
+      await new Promise((r) => setTimeout(r, 1))
+    }
+    for (const r of await Promise.all(runs)) expect(r).toMatchObject({ ok: true })
+    const after = calls.call(1, 't1', 'db.query', { sql: 'SELECT 1' })
+    await new Promise((r) => setTimeout(r, 5))
+    release.shift()!()
+    expect(await after).toMatchObject({ ok: true })
+  })
+
+  it('values: depth and size are bounded while walking; __proto__ and constructor keys stay plain data', async () => {
+    let deep: unknown = 1
+    for (let i = 0; i < 100_000; i++) deep = [deep]
+    expect(() => jsonData(deep, 'The state', 256 * 1024)).toThrow(/nested more than 64/)
+    // Refused while walking, before it is serialized: 64 strings of 1 MB.
+    const wide = Array.from({ length: 64 }, () => 'x'.repeat(1024 * 1024))
+    const stringify = vi.spyOn(JSON, 'stringify')
+    expect(() => jsonData(wide, 'The payload', 256 * 1024)).toThrow(/larger than 256 KB/)
+    expect(stringify).not.toHaveBeenCalled()
+    stringify.mockRestore()
+    expect(() => jsonData('['.repeat(1024 * 1024), 'The payload', 256 * 1024)).toThrow(/larger than 256 KB/)
+
+    const hostile = JSON.parse('{"__proto__": {"polluted": 1}, "constructor": {"prototype": {"polluted": 2}}}') as object
+    const kbDir = tmp()
+    const { host, ran } = fakeHost({ knowledge: () => new KnowledgeBase(kbDir) })
+    const calls = new PluginCalls(host)
+    await opened(calls, { payload: hostile, state: hostile })
+    for (const scope of ['local', 'plugin', 'shared']) {
+      expect(await calls.call(1, 't1', `storage.${scope}.set`, { key: 'v', value: hostile })).toEqual({ ok: true })
+      const back = (await calls.call(1, 't1', `storage.${scope}.get`, { key: 'v' })) as { value: object }
+      expect(Object.hasOwn(back.value, '__proto__')).toBe(true)
+      expect(Object.getPrototypeOf(back.value)).toBe(Object.prototype)
+    }
+    expect(await calls.call(1, 't1', 'state.set', { value: hostile })).toMatchObject({ ok: true })
+    expect(await calls.call(1, 't1', 'ui.openView', { viewId: 'detail', payload: hostile })).toMatchObject({ ok: true })
+    expect(await calls.call(1, 't1', 'db.query', { sql: 'SELECT :a', params: JSON.parse('{"__proto__": "x"}') as object })).toMatchObject({ ok: false, error: { code: 'INVALID' } })
+    expect(await calls.call(1, 't1', 'db.query', { sql: 'SELECT :constructor', params: { constructor: 'c' } })).toMatchObject({ ok: true })
+    expect(Object.getPrototypeOf(ran.at(-1)!.options.parameterValues)).toBe(null)
+    expect(await calls.call(1, 't1', 'storage.local.set', JSON.parse('{"key": "a", "value": 1, "__proto__": {"key": "../x"}}') as object)).toMatchObject({ ok: false, error: { code: 'INVALID' } })
+    expect(({} as { polluted?: unknown }).polluted).toBeUndefined()
+  })
+
+  it('connects on demand only from the tab in front, never a connection the user disconnected, never with a password prompt', async () => {
+    let open = false
+    let userOff = false
+    let connects = 0
+    let fail: Error | undefined
+    const { host } = fakeHost({
+      isOpen: () => open,
+      userDisconnected: () => userOff,
+      ensureConnected: async () => {
+        connects++
+        if (fail) throw fail
+        open = true
+      },
+    })
+    const calls = new PluginCalls(host)
+    await opened(calls, { visible: false })
+    expect(await calls.call(1, 't1', 'db.query', { sql: 'SELECT 1' })).toMatchObject({ ok: false, error: { code: 'DISCONNECTED' } })
+    expect(await calls.call(1, 't1', 'db.schema', {})).toMatchObject({ ok: false, error: { code: 'DISCONNECTED' } })
+    expect(connects).toBe(0)
+    calls.setVisible(1, 't1', true)
+    userOff = true
+    expect(await calls.call(1, 't1', 'db.query', { sql: 'SELECT 1' })).toMatchObject({ ok: false, error: { code: 'DISCONNECTED', message: 'Disconnected by you: connect it again in the app.' } })
+    expect(connects).toBe(0)
+    userOff = false
+    fail = Object.assign(new Error('password authentication failed'), { code: 'PASSWORD_REQUIRED' })
+    expect(await calls.call(1, 't1', 'db.query', { sql: 'SELECT 1' })).toMatchObject({ ok: false, error: { code: 'DISCONNECTED', message: expect.stringMatching(/needs a password/) } })
+    fail = undefined
+    expect(await calls.call(1, 't1', 'db.query', { sql: 'SELECT 1' })).toMatchObject({ ok: true })
+    expect(connects).toBe(2)
+  })
+
+  it('a statement that finishes after the deadline or a cancel is TIMEOUT or CANCELLED, not an answer', async () => {
+    const { host } = fakeHost({
+      runScript: async (_id, sql, options) => {
+        await new Promise((resolve) => options.signal!.addEventListener('abort', resolve))
+        await new Promise((r) => setTimeout(r, 20))
+        // (A driver that ignores the abort and returns rows anyway.)
+        return [{ sql, start: 0, end: 1, durationMs: 1, results: [{ fields: [{ name: 'n' }], rows: [[1]], rowCount: 1, durationMs: 1 } as never] }]
+      },
+    })
+    const calls = new PluginCalls(host)
+    await opened(calls)
+    expect(await calls.call(1, 't1', 'db.query', { sql: 'SELECT 1', timeoutMs: 100 })).toMatchObject({ ok: false, error: { code: 'TIMEOUT' } })
+    const running = calls.call(1, 't1', 'db.query', { sql: 'SELECT 1', queryId: 'q1' })
+    await new Promise((r) => setTimeout(r, 10))
+    await calls.call(1, 't1', 'db.cancel', { queryId: 'q1' })
+    expect(await running).toMatchObject({ ok: false, error: { code: 'CANCELLED' } })
+  })
+
+  it('a slow connect attempt does not hold the query past its deadline, and the slot is free again', async () => {
+    let open = false
+    const { host } = fakeHost({ isOpen: () => open, ensureConnected: () => new Promise(() => {}) })
+    const calls = new PluginCalls(host)
+    await opened(calls)
+    const started = Date.now()
+    const answers = await Promise.all([1, 2, 3, 4].map(() => calls.call(1, 't1', 'db.query', { sql: 'SELECT 1', timeoutMs: 150 })))
+    for (const a of answers) expect(a).toMatchObject({ ok: false, error: { code: 'TIMEOUT' } })
+    expect(Date.now() - started).toBeLessThan(1000)
+    open = true
+    expect(await calls.call(1, 't1', 'db.query', { sql: 'SELECT 1', timeoutMs: 150 })).toMatchObject({ ok: true })
+  })
+
+  it('files: at most 4 GB each; a failed write closes the file and says so', async () => {
+    const dir = tmp()
+    const { host } = fakeHost({ saveDialog: async (name) => join(dir, name) })
+    const calls = new PluginCalls(host)
+    await opened(calls)
+    const saved = PLUGIN_TAB_LIMITS.fileBytes
+    PLUGIN_TAB_LIMITS.fileBytes = 10
+    try {
+      const a = (await calls.call(1, 't1', 'ui.createFile', { suggestedName: 'a.csv' })) as { value: string }
+      expect(await calls.call(1, 't1', 'file.write', { handle: a.value, text: '12345678' })).toEqual({ ok: true })
+      expect(await calls.call(1, 't1', 'file.write', { handle: a.value, text: '123' })).toMatchObject({ ok: false, error: { code: 'LIMIT', message: 'A file is at most 4 GB.' } })
+      expect(await calls.call(1, 't1', 'file.close', { handle: a.value })).toEqual({ ok: true })
+    } finally {
+      PLUGIN_TAB_LIMITS.fileBytes = saved
+    }
+    const probe = await openFile(join(dir, 'probe'), 'w')
+    const proto = Object.getPrototypeOf(probe) as { appendFile: (...a: unknown[]) => Promise<void> }
+    await probe.close()
+    const spy = vi.spyOn(proto, 'appendFile').mockRejectedValueOnce(Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }))
+    try {
+      const b = (await calls.call(1, 't1', 'ui.createFile', { suggestedName: 'b.csv' })) as { value: string }
+      expect(await calls.call(1, 't1', 'file.write', { handle: b.value, text: 'x' })).toMatchObject({ ok: false, error: { code: 'UNKNOWN', message: expect.stringMatching(/could not be written, so it was closed: ENOSPC/) } })
+      expect(await calls.call(1, 't1', 'file.write', { handle: b.value, text: 'x' })).toMatchObject({ ok: false, error: { code: 'INVALID' } })
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

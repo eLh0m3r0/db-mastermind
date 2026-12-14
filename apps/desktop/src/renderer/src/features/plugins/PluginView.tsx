@@ -31,14 +31,24 @@ function look() {
  * A plugin's view: its frame (sandboxed, opaque origin) and the relay between it and main. The page adds nothing to a
  * call: it passes `{ method, args }` with its own tab id, and only acts on what main answers.
  */
-export function PluginView({ tab, visible }: { tab: PluginTab; visible: boolean }) {
+/** How long a loaded page has to answer the handshake before the tab says it left its page. */
+const HANDSHAKE_MS = 3000
+
+export function PluginView({ tab, visible, focused }: { tab: PluginTab; visible: boolean; focused: boolean }) {
   const tr = useT()
   const version = usePlugins((s) => s.version)
   const status = useConnections((s) => s.runtime[tab.connectionId]?.status)
   const language = useSettings((s) => s.settings?.language)
   const [opened, setOpened] = useState<PluginTabOpened>()
   const [frameKey, setFrameKey] = useState(0)
+  // The frame loaded a page that never answered (the request wall stopped it leaving: Chromium's error page).
+  const [left, setLeft] = useState(false)
   const frame = useRef<HTMLIFrameElement>(null)
+  const handshake = useRef<ReturnType<typeof setTimeout>>(undefined)
+  // Only the tab in front (shown and active) may touch the clipboard, open tabs or dialogs: main keeps this per tab.
+  const inFront = visible && focused
+  const inFrontRef = useRef(inFront)
+  inFrontRef.current = inFront
   const port = useRef<MessagePort>(undefined)
   const tabRef = useRef(tab)
   tabRef.current = tab
@@ -52,11 +62,12 @@ export function PluginView({ tab, visible }: { tab: PluginTab; visible: boolean 
     let live = true
     const current = tabRef.current
     void api
-      .pluginOpenTab({ tabId: current.id, pluginId: current.pluginId, viewId: current.viewId, connectionId: current.connectionId, target: current.target, payload: current.payload, state: current.state })
+      .pluginOpenTab({ tabId: current.id, pluginId: current.pluginId, viewId: current.viewId, connectionId: current.connectionId, target: current.target, payload: current.payload, state: current.state, visible: inFrontRef.current })
       .then(
         (r) => {
           if (!live) return
           setOpened(r)
+          setLeft(false)
           setFrameKey((k) => k + 1)
         },
         (err: unknown) => live && setOpened({ ok: false, reason: 'broken', message: errorMessage(err) }),
@@ -67,6 +78,22 @@ export function PluginView({ tab, visible }: { tab: PluginTab; visible: boolean 
   }, [tab.id, tab.pluginId, tab.viewId, tab.connectionId, version, connected, settled])
 
   useEffect(() => () => void api.pluginCloseTab(tab.id).catch(() => {}), [tab.id])
+  useEffect(() => void api.pluginTabVisible(tab.id, inFront).catch(() => {}), [tab.id, inFront, opened])
+
+  // The active tab's frame gets the keyboard, as other tabs focus their main control.
+  useEffect(() => {
+    if (inFront && opened?.ok && !left) frame.current?.focus()
+  }, [inFront, opened, left, frameKey])
+  // A click into the frame of the other pane makes its tab the active one (the click itself stays in the frame).
+  useEffect(() => {
+    const onBlur = () =>
+      setTimeout(() => {
+        if (frame.current && document.activeElement === frame.current && useWorkspace.getState().activeTabId !== tabRef.current.id) useWorkspace.getState().activate(tabRef.current.id)
+      })
+    window.addEventListener('blur', onBlur)
+    return () => window.removeEventListener('blur', onBlur)
+  }, [])
+  useEffect(() => () => clearTimeout(handshake.current), [])
 
   const send = (message: unknown) => port.current?.postMessage(message)
 
@@ -123,6 +150,7 @@ export function PluginView({ tab, visible }: { tab: PluginTab; visible: boolean 
     channel.port1.onmessage = (event: MessageEvent) => {
       const m = event.data as { id?: unknown; method?: unknown; args?: unknown; type?: unknown } | null
       if (!m || typeof m !== 'object') return
+      if (m.type === 'ready') return clearTimeout(handshake.current)
       if (m.type === 'key') return runForwardedKey(m as Parameters<typeof runForwardedKey>[0])
       if (typeof m.id !== 'number') return
       const id = m.id
@@ -136,6 +164,12 @@ export function PluginView({ tab, visible }: { tab: PluginTab; visible: boolean 
     }
     // The frame's origin is opaque: '*' is the only target that reaches it; the port is what carries anything.
     frame.current.contentWindow.postMessage({ type: 'dbm:init' }, '*', [channel.port2])
+    clearTimeout(handshake.current)
+    handshake.current = setTimeout(() => {
+      port.current?.close()
+      port.current = undefined
+      setLeft(true)
+    }, HANDSHAKE_MS)
     const { theme, highContrast } = look()
     channel.port1.postMessage({
       type: 'context',
@@ -156,6 +190,21 @@ export function PluginView({ tab, visible }: { tab: PluginTab; visible: boolean 
             {tr('Open Settings → Plugins')}
           </Button>
         ) : null}
+      </EmptyState>
+    )
+  }
+  if (left) {
+    return (
+      <EmptyState icon={<Puzzle size={28} />} title={tr('The plugin tried to leave its page and was stopped.')}>
+        <Button
+          size="sm"
+          onClick={() => {
+            setLeft(false)
+            setFrameKey((k) => k + 1)
+          }}
+        >
+          {tr('Reload')}
+        </Button>
       </EmptyState>
     )
   }
