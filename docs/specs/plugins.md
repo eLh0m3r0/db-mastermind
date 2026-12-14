@@ -201,7 +201,8 @@ A plugin tab (`kind: 'plugin'` with `pluginId`, `viewId`, `target?`, `payload?`,
   user name can carry data) in flow122 before this. The windows never need the network (the page is `file:` and
   `dbm-plugin:`; main uses Node's own fetch; electron-updater has a session of its own), so the default session's
   proxy is a local sink that drops every connection, loopback included (`<-loopback>`; a development build's dev
-  server is the one exception), and every app window has `setWebRTCIPHandlingPolicy('disable_non_proxied_udp')`
+  server is the one exception, so `npm run dev` and HMR work: `e2e/dev-mode-check.mjs` starts `electron-vite dev`,
+  connects over CDP and checks the page and an HMR edit), and every app window has `setWebRTCIPHandlingPolicy('disable_non_proxied_udp')`
   (no UDP at all; WebRTC's TCP goes to the sink).
 - Tabs stay mounted like the app's other tabs. A tab whose plugin is disabled, removed or refused by policy shows
   a plain message instead of the frame.
