@@ -20,7 +20,11 @@
 //                     assistant of the throwaway profile; never printed). Without it the `ai` shot is skipped.
 //   DBM_SHOTS_TMP     where the throwaway profiles go (default: the system temp folder)
 //   SHOTS_DIR         the output folder when none is given (the UI tour workflow uses it); DBM_LANGUAGE the language
+//   DBM_SHOT_PG       the PostgreSQL the `plugin` shot uses (default the test server, postgresql://postgres:mastermind@
+//                     127.0.0.1:54329/mastermind): it gets a database `billing_staging` with a Flyway history, dropped afterwards;
+//                     the shot also needs examples/plugins/migration-history built (`npm ci && npm run build` there)
 import { _electron as electron } from '@playwright/test'
+import pg from 'pg'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -627,6 +631,75 @@ export async function main(args = process.argv.slice(2)) {
     await win.waitForTimeout(800)
     await park(win)
     await capture(ctx, 'query-file')
+  })
+
+  await group(['plugin'], async (ctx) => {
+    const { app, win, api } = ctx
+    // A plugin in the app: the migration-history example on a Flyway history in PostgreSQL.
+    const dist = join(repo, 'examples', 'plugins', 'migration-history', 'dist')
+    if (!existsSync(join(dist, 'plugin.json'))) throw new Error('build examples/plugins/migration-history first (npm ci && npm run build there)')
+    const server = new URL(process.env.DBM_SHOT_PG ?? 'postgresql://postgres:mastermind@127.0.0.1:54329/mastermind')
+    const admin = new pg.Client({ connectionString: server.href })
+    await admin.connect()
+    // A database of its own, so the explorer shows a billing schema and nothing of the test fixtures.
+    await admin.query('DROP DATABASE IF EXISTS billing_staging WITH (FORCE)')
+    await admin.query('CREATE DATABASE billing_staging')
+    const url = new URL(server.href)
+    url.pathname = '/billing_staging'
+    const db = new pg.Client({ connectionString: url.href })
+    await db.connect()
+    try {
+      await db.query(`CREATE TABLE customers (id bigserial PRIMARY KEY, name text NOT NULL, email text NOT NULL, currency char(3) NOT NULL DEFAULT 'EUR');
+        CREATE TABLE tax_rates (id serial PRIMARY KEY, country char(2) NOT NULL, rate numeric(5,2) NOT NULL);
+        CREATE TABLE payment_terms (id serial PRIMARY KEY, days int NOT NULL);
+        CREATE TABLE invoices (id bigserial PRIMARY KEY, customer_id bigint NOT NULL REFERENCES customers, issued_on date NOT NULL, terms_id int REFERENCES payment_terms);
+        CREATE TABLE invoice_lines (id bigserial PRIMARY KEY, invoice_id bigint NOT NULL REFERENCES invoices, description text NOT NULL, amount numeric(12,2) NOT NULL, tax_rate_id int REFERENCES tax_rates);
+        CREATE TABLE credit_notes (id bigserial PRIMARY KEY, invoice_id bigint NOT NULL REFERENCES invoices, amount numeric(12,2) NOT NULL);
+        CREATE TABLE flyway_schema_history (installed_rank int PRIMARY KEY, version varchar(50), description varchar(200) NOT NULL, type varchar(20) NOT NULL,
+          script varchar(1000) NOT NULL, checksum int, installed_by varchar(100) NOT NULL, installed_on timestamp NOT NULL DEFAULT now(), execution_time int NOT NULL, success boolean NOT NULL);
+        INSERT INTO flyway_schema_history VALUES
+          (1, '1', 'create customers', 'SQL', 'V1__create_customers.sql', 1311263419, 'deploy', '2025-11-03 09:12', 48, true),
+          (2, '2', 'create invoices', 'SQL', 'V2__create_invoices.sql', -820123004, 'deploy', '2025-11-03 09:12', 61, true),
+          (3, '3', 'invoice lines', 'SQL', 'V3__invoice_lines.sql', 402917733, 'deploy', '2025-12-01 14:30', 37, true),
+          (4, '4', 'add tax rates', 'SQL', 'V4__add_tax_rates.sql', 1688032115, 'deploy', '2026-01-12 08:05', 22, true),
+          (5, '5', 'index invoice dates', 'SQL', 'V5__index_invoice_dates.sql', -77341209, 'deploy', '2026-02-09 10:41', 1934, true),
+          (6, '6', 'payment terms', 'SQL', 'V6__payment_terms.sql', 993114562, 'deploy', '2026-03-16 16:20', 29, true),
+          (7, '7', 'credit notes', 'SQL', 'V7__credit_notes.sql', -1501180733, 'deploy', '2026-04-27 09:03', 55, true),
+          (8, '8', 'currency per customer', 'SQL', 'V8__currency_per_customer.sql', 214406998, 'deploy', '2026-05-18 11:47', 3120, false),
+          (9, NULL, 'refresh reporting views', 'SQL', 'R__refresh_reporting_views.sql', 660318271, 'deploy', '2026-05-18 11:49', 412, true);`)
+      await app.evaluate(({ dialog }, path) => (dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })), dist)
+      await win.keyboard.press(`${mod}+,`)
+      await win.locator('[role=dialog] nav button', { hasText: 'Plugins' }).click()
+      await win.getByRole('button', { name: 'Load from folder…' }).click()
+      await win.getByRole('button', { name: 'Install', exact: true }).click()
+      await win.getByText('Migration history is installed').first().waitFor({ timeout: 10000 })
+      await win.keyboard.press('Escape')
+      await api('saveConnection', { id: '', name: 'Billing (staging)', driver: 'postgres', host: url.hostname, port: Number(url.port || 5432), user: decodeURIComponent(url.username), password: decodeURIComponent(url.password), database: url.pathname.slice(1) })
+      await win.reload()
+      await win.waitForTimeout(1200)
+      await win.getByText('Billing (staging)').first().click()
+      await win.getByPlaceholder(/Filter \d+ tables/).waitFor({ timeout: 20000 })
+      await win.waitForTimeout(800)
+      await win.locator('button:has(svg.lucide-chevron-down)').filter({ has: win.locator('.font-semibold') }).first().click()
+      await win.locator('[role="menu"]').getByText('Migrations', { exact: true }).click()
+      let frame
+      for (let i = 0; i < 60 && !frame; i++) {
+        for (const f of win.frames().filter((x) => x.url().startsWith('dbm-plugin://example.migration-history/'))) {
+          if (/ migrations? in /.test(await f.locator('#summary').innerText().catch(() => ''))) frame = f
+        }
+        if (!frame) await win.waitForTimeout(250)
+      }
+      if (!frame) throw new Error('the plugin view did not show the history')
+      if (await win.locator('[role=tab]', { hasText: 'Query 1' }).count()) await closeTab(win, 'Query 1')
+      await win.waitForTimeout(800)
+      await quietToasts(win)
+      // (The mouse in the empty part of the tab bar: over the plugin's frame the explorer row it left keeps its hover.)
+      await capture(ctx, 'plugin', { mouse: { x: 1000, y: 18 } })
+    } finally {
+      await db.end()
+      await admin.query('DROP DATABASE IF EXISTS billing_staging WITH (FORCE)').catch(() => {})
+      await admin.end()
+    }
   })
 
   await group(['ai'], async (ctx) => {

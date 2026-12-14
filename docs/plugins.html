@@ -86,6 +86,21 @@
       <li><strong>Actions</strong>: a menu item on a connection, a table or a row in the grid that opens a view with that row in hand.</li>
       <li><strong>AI tools</strong>: functions the app's assistant and your coding agents (through MCP) can call, such as <em>which migrations failed last night?</em></li>
     </ul>
+    <!-- A screenshot in both themes: CSS displays one, so only that one loads. The files come from
+         node e2e/screenshots.mjs <folder> plugin and node scripts/site-images.mjs <folder> (AVIF, WebP, PNG; 1440 and 2880 px wide). -->
+    <figure class="shot">
+      <picture class="theme-light">
+        <source type="image/avif" srcset="screenshots/plugin-1440.avif 1440w, screenshots/plugin-2880.avif 2880w" sizes="(min-width: 800px) 720px, calc(100vw - 48px)">
+        <source type="image/webp" srcset="screenshots/plugin-1440.webp 1440w, screenshots/plugin-2880.webp 2880w" sizes="(min-width: 800px) 720px, calc(100vw - 48px)">
+        <img src="screenshots/plugin-1440.png" width="1440" height="900" alt="The Migrations view of the migration-history example plugin in a tab: the Flyway history of a billing database, nine migrations from create customers to refresh reporting views, the failed version 8 marked in red, with Open as query, Open table, Ask the assistant and Refresh." loading="lazy" decoding="async">
+      </picture>
+      <picture class="theme-dark">
+        <source type="image/avif" srcset="screenshots/plugin-dark-1440.avif 1440w, screenshots/plugin-dark-2880.avif 2880w" sizes="(min-width: 800px) 720px, calc(100vw - 48px)">
+        <source type="image/webp" srcset="screenshots/plugin-dark-1440.webp 1440w, screenshots/plugin-dark-2880.webp 2880w" sizes="(min-width: 800px) 720px, calc(100vw - 48px)">
+        <img src="screenshots/plugin-dark-1440.png" width="1440" height="900" alt="The Migrations view of the migration-history example plugin in a tab: the Flyway history of a billing database, nine migrations from create customers to refresh reporting views, the failed version 8 marked in red, with Open as query, Open table, Ask the assistant and Refresh." loading="lazy" decoding="async">
+      </picture>
+      <figcaption>The migration-history example: a view of a Flyway history, offered only where that table exists.</figcaption>
+    </figure>
 
     <h2>What a plugin can't do</h2>
     <ul>

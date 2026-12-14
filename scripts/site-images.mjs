@@ -19,9 +19,9 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-const SHOTS = ['hero', 'table-filters', 'query', 'chart', 'dashboard', 'modeler', 'migration', 'diagram', 'ai', 'home', 'connect', 'mcp-settings']
+const SHOTS = ['hero', 'table-filters', 'query', 'chart', 'dashboard', 'modeler', 'migration', 'diagram', 'ai', 'home', 'connect', 'mcp-settings', 'plugin']
 // (Phones show the whole window too: the 480×360 crops cut controls in half.)
-const FALLBACK = { hero: 'table-filters', dashboard: 'chart', connect: 'home', 'mcp-settings': 'home' }
+const FALLBACK = { hero: 'table-filters', dashboard: 'chart', connect: 'home', 'mcp-settings': 'home', plugin: 'home' }
 
 const args = process.argv.slice(2)
 const placeholders = args.includes('--placeholders')
