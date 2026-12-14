@@ -177,7 +177,9 @@ A plugin tab (`kind: 'plugin'` with `pluginId`, `viewId`, `target?`, `payload?`,
 - **Nothing leaves the frame.** Main refuses (a) any navigation of a plugin frame to a URL that isn't its own
   plugin's (`will-frame-navigate`), and (b) any request made by a plugin frame whose URL isn't `dbm-plugin:`,
   `data:` or `blob:` (`session.webRequest.onBeforeRequest`, by the request's frame). CSP is the first wall, these
-  are the second: a frame can navigate itself, which CSP doesn't stop.
+  are the second: a frame can navigate itself, which CSP doesn't stop. (Chromium does not report a sandboxed
+  frame's navigation of itself to another site through `will-frame-navigate`: the request wall is what stops it,
+  and the frame is left on Chromium's error page, which runs nothing, until the tab is reopened. e2e/flow121.)
 - Tabs stay mounted like the app's other tabs. A tab whose plugin is disabled, removed or refused by policy shows
   a plain message instead of the frame.
 
