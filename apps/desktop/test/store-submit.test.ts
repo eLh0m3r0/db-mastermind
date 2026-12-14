@@ -55,8 +55,13 @@ describe('docs/store-listing.md', () => {
   })
 
   it('What\u2019s new is the text on its label\u2019s line, after the note in parentheses', () => {
-    expect(listing['en-us'].releaseNotes).toMatch(/^New since 1\.4/)
-    expect(listing['cs-cz'].releaseNotes).toMatch(/^Novinky od verze 1\.4/)
+    // (The words change with every release: only the label and its note must stay out of the text.)
+    for (const [language, start] of [['en-us', /^New (in|since) \d+\.\d+/], ['cs-cz', /^Novink[ay] (ve|od) verz[ie] \d+\.\d+/]] as const) {
+      const notes = listing[language].releaseNotes
+      expect(notes).toMatch(start)
+      expect(notes).not.toMatch(/What.s new in this version|at most 1500 characters/)
+      expect(notes.length).toBeLessThanOrEqual(1500)
+    }
   })
 
   it('a language without copyright keeps what the Store has', () => {
